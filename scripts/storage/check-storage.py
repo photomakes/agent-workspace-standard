@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Cross-platform storage threshold checker for Agent Workspace Standard.
+
+Usage:
+  python3 check-storage.py --selftest
+  python3 check-storage.py --project /path/to/project
+  python3 check-storage.py --root /path/to/workspace [--global-agents /path/to/AGENTS.md]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SERVICE_DIRS = {"_llm-wiki", "_agent-backup", "_logs"}
+SUBORDINATE_RE = re.compile(
+    r"Подконтрольная папка\s*:[^\r\n|]*\|\s*(?:`([^`|\r\n]+)`|\"([^\"|\r\n]+)\"|'([^'|\r\n]+)'|([^\r\n|\s]+))",
+    re.IGNORECASE,
+)
+
+GLOBAL_AGENTS_HARD_BYTES = 24_000
+GLOBAL_SECTION_WARN_CHARS = 1_100
+PROJECT_AGENTS_WARN_LINES = 150
+PROJECT_AGENTS_HARD_LINES = 200
+THREADS_OPEN_HARD_BYTES = 25_000
+THREADS_OPEN_WARN_ACTIVE = 5
+THREADS_OPEN_HARD_ACTIVE = 10
+THREADS_OPEN_MAX_ITEM_LINES = 12
+WIKI_INDEX_HARD_BYTES = 20_000
+README_HARD_BYTES = 10_000
+WIKI_PAGE_HARD_BYTES = 60_000
+WIKI_LOG_ROTATE_BYTES = 300_000
+HISTORY_ROTATE_BYTES = 512_000
+
+SECTION_NUM_RE = re.compile(r"^##\s+§(\d+)\b")
+WAKE_DATE_RE = re.compile(r"wake_after\*{0,2}\s*:\*{0,2}\s*~?(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
+WAKE_WORD_RE = re.compile(r"wake_after\*{0,2}\s*:", re.IGNORECASE)
+WAKE_EVENT_RE = re.compile(r"Событие пробуждения(?:\s*\([^)]*\))?\*{0,2}\s*:", re.IGNORECASE)
+
+
+def configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def run_git(args: list[str]) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+
+
+def check_global_agents(global_agents: Path) -> tuple[list[str], list[str]]:
+    alerts: list[str] = []
+    warns: list[str] = []
+    if not global_agents.is_file():
+        alerts.append(f"⚠ отсутствует глобальный {global_agents}")
+        return alerts, warns
+
+    raw = global_agents.read_bytes()
+    sz = len(raw)
+    if sz > GLOBAL_AGENTS_HARD_BYTES:
+        alerts.append(f"⚠ глобальный AGENTS.md: {sz} Б > {GLOBAL_AGENTS_HARD_BYTES} Б")
+    elif sz >= int(GLOBAL_AGENTS_HARD_BYTES * 0.85):
+        warns.append(f"⏳ глобальный AGENTS.md: {sz} Б (≥ 85% от {GLOBAL_AGENTS_HARD_BYTES} Б)")
+
+    txt = raw.decode("utf-8", errors="replace")
+    for sec in re.split(r"(?=^## )", txt, flags=re.MULTILINE)[1:]:
+        lines = sec.splitlines()
+        head = lines[0]
+        body_chars = len("\n".join(lines[1:]).strip())
+        if body_chars > GLOBAL_SECTION_WARN_CHARS:
+            warns.append(f"⏳ глобальный AGENTS.md {head}: {body_chars} знаков (цель ~800)")
+    return alerts, warns
+
+
+def check_repo_git(repo: Path) -> tuple[list[str], list[str]]:
+    alerts: list[str] = []
+    warns: list[str] = []
+    if not (repo / ".git").exists():
+        alerts.append(f"⚠ {repo.name}: не git-репозиторий")
+        return alerts, warns
+
+    st = run_git(["-C", str(repo), "status", "--short"])
+    if st is None:
+        warns.append(f"⏳ {repo.name}: утилита git не найдена в PATH (статус не проверен)")
+    elif st.returncode != 0:
+        err = (st.stderr or st.stdout).strip().splitlines()[:1]
+        alerts.append(f"⚠ {repo.name}: ошибка git status ({err[0] if err else 'exit ' + str(st.returncode)})")
+    else:
+        dirty = [ln for ln in st.stdout.splitlines() if ln.strip()]
+        if dirty:
+            warns.append(f"⏳ {repo.name}: незакоммиченных изменений — {len(dirty)}")
+
+    if not (repo / ".gitattributes").is_file():
+        alerts.append(f"⚠ {repo.name}: отсутствует .gitattributes")
+    return alerts, warns
+
+
+def discover_subordinate_dirs(root: Path) -> set[str]:
+    found: set[str] = set()
+    if not root.is_dir():
+        return found
+    for d in root.iterdir():
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        agents = d / "AGENTS.md"
+        if not agents.is_file():
+            continue
+        txt = agents.read_text(encoding="utf-8", errors="replace")
+        for m in SUBORDINATE_RE.finditer(txt):
+            raw_path = next((g for g in m.groups() if g), "")
+            if raw_path:
+                name = Path(raw_path.replace("\\", "/")).name
+                if name:
+                    found.add(name.lower())
+    return found
+
+
+def check_threads_open(project: Path) -> tuple[list[str], list[str], set[str]]:
+    alerts: list[str] = []
+    warns: list[str] = []
+    seen_nums: set[str] = set()
+    f = project / "_wiki" / "threads-open.md"
+    if not f.is_file():
+        return alerts, warns, seen_nums
+
+    sz = f.stat().st_size
+    if sz > THREADS_OPEN_HARD_BYTES:
+        alerts.append(f"⚠ {project.name}/_wiki/threads-open.md: {sz} Б > {THREADS_OPEN_HARD_BYTES} Б")
+
+    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    items: list[tuple[str, int]] = []
+    cur_num: str | None = None
+    cur_nonempty = 0
+    in_fence = False
+
+    for ln in lines:
+        if ln.strip().startswith("```"):
+            in_fence = not in_fence
+            if cur_num is not None:
+                cur_nonempty += 1
+            continue
+        if not in_fence:
+            m = SECTION_NUM_RE.match(ln)
+            if m:
+                if cur_num is not None:
+                    items.append((cur_num, cur_nonempty))
+                cur_num = m.group(1)
+                cur_nonempty = 1
+                if cur_num in seen_nums:
+                    alerts.append(f"⚠ {project.name}/_wiki/threads-open.md: дубль номера §{cur_num}")
+                seen_nums.add(cur_num)
+                continue
+        if cur_num is not None and ln.strip():
+            cur_nonempty += 1
+    if cur_num is not None:
+        items.append((cur_num, cur_nonempty))
+
+    if len(items) > THREADS_OPEN_HARD_ACTIVE:
+        alerts.append(f"⚠ {project.name}/_wiki/threads-open.md: активных пунктов {len(items)} > {THREADS_OPEN_HARD_ACTIVE}")
+    elif len(items) > THREADS_OPEN_WARN_ACTIVE:
+        warns.append(f"⏳ {project.name}/_wiki/threads-open.md: активных пунктов {len(items)} > {THREADS_OPEN_WARN_ACTIVE}")
+
+    for num, cnt in items:
+        if cnt > THREADS_OPEN_MAX_ITEM_LINES:
+            alerts.append(f"⚠ {project.name}/_wiki/threads-open.md §{num}: {cnt} непустых строк > {THREADS_OPEN_MAX_ITEM_LINES}")
+
+    return alerts, warns, seen_nums
+
+
+def check_threads_parked(project: Path, open_nums: set[str], today: dt.date) -> tuple[list[str], list[str]]:
+    alerts: list[str] = []
+    warns: list[str] = []
+    f = project / "_wiki" / "threads-parked.md"
+    if not f.is_file():
+        return alerts, warns
+
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    secs = re.split(r"(?=^##\s+§\d+\b)", txt, flags=re.MULTILINE)
+    parked_nums: set[str] = set()
+    for sec in secs:
+        m = SECTION_NUM_RE.match(sec)
+        if not m:
+            continue
+        num = m.group(1)
+        if num in open_nums:
+            alerts.append(f"⚠ {project.name}: номер §{num} дублируется в threads-open.md и threads-parked.md")
+        if num in parked_nums:
+            alerts.append(f"⚠ {project.name}/_wiki/threads-parked.md: дубль номера §{num}")
+        parked_nums.add(num)
+        dm = WAKE_DATE_RE.search(sec)
+        if dm:
+            try:
+                due = dt.date.fromisoformat(dm.group(1))
+                if due <= today:
+                    warns.append(f"⏳ {project.name}/_wiki/threads-parked.md §{num}: наступил wake_after ({due.isoformat()})")
+            except ValueError:
+                alerts.append(f"⚠ {project.name}/_wiki/threads-parked.md §{num}: некорректная дата wake_after")
+        elif not WAKE_WORD_RE.search(sec) and not WAKE_EVENT_RE.search(sec):
+            warns.append(f"⏳ {project.name}/_wiki/threads-parked.md §{num}: нет wake_after или события пробуждения")
+    return alerts, warns
+
+
+def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -> tuple[list[str], list[str]]:
+    if not project.is_dir():
+        return [f"⚠ папка проекта не найдена: {project}"], []
+
+    alerts, warns = check_repo_git(project)
+    if is_subordinate:
+        return alerts, warns
+
+    agents = project / "AGENTS.md"
+    if agents.is_file():
+        nlines = len(agents.read_text(encoding="utf-8", errors="replace").splitlines())
+        if nlines > PROJECT_AGENTS_HARD_LINES:
+            alerts.append(f"⚠ {project.name}/AGENTS.md: {nlines} строк > {PROJECT_AGENTS_HARD_LINES}")
+        elif nlines > PROJECT_AGENTS_WARN_LINES:
+            warns.append(f"⏳ {project.name}/AGENTS.md: {nlines} строк > {PROJECT_AGENTS_WARN_LINES}")
+    else:
+        alerts.append(f"⚠ {project.name}: отсутствует AGENTS.md")
+
+    readme = project / "README.md"
+    if readme.is_file() and readme.stat().st_size > README_HARD_BYTES:
+        warns.append(f"⏳ {project.name}/README.md: {readme.stat().st_size} Б > {README_HARD_BYTES} Б")
+
+    wiki_dir = project / "_wiki"
+    if wiki_dir.is_dir():
+        idx = wiki_dir / "index.md"
+        if idx.is_file() and idx.stat().st_size > WIKI_INDEX_HARD_BYTES:
+            alerts.append(f"⚠ {project.name}/_wiki/index.md: {idx.stat().st_size} Б > {WIKI_INDEX_HARD_BYTES} Б")
+
+        a_o, w_o, open_nums = check_threads_open(project)
+        alerts.extend(a_o)
+        warns.extend(w_o)
+
+        a_p, w_p = check_threads_parked(project, open_nums, today)
+        alerts.extend(a_p)
+        warns.extend(w_p)
+
+        for md in sorted(wiki_dir.rglob("*.md")):
+            rel = md.relative_to(wiki_dir)
+            if rel.as_posix() in ("index.md", "threads-open.md"):
+                continue
+            sz = md.stat().st_size
+            if "history" in rel.parts:
+                if sz > HISTORY_ROTATE_BYTES:
+                    warns.append(f"⏳ {project.name}/_wiki/{rel.as_posix()}: {sz} Б > {HISTORY_ROTATE_BYTES} Б (пора ротировать)")
+            elif md.name == "log.md":
+                if sz > WIKI_LOG_ROTATE_BYTES:
+                    warns.append(f"⏳ {project.name}/_wiki/log.md: {sz} Б > {WIKI_LOG_ROTATE_BYTES} Б (пора ротировать)")
+            elif sz > WIKI_PAGE_HARD_BYTES:
+                alerts.append(f"⚠ {project.name}/_wiki/{rel.as_posix()}: {sz} Б > {WIKI_PAGE_HARD_BYTES} Б")
+
+    return alerts, warns
+
+
+def selftest() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        proj = root / "demo-project"
+        proj.mkdir()
+        (proj / "_wiki").mkdir()
+        (proj / "AGENTS.md").write_text("\n".join(f"line {i}" for i in range(210)), encoding="utf-8", newline="\n")
+        (proj / "_wiki" / "threads-open.md").write_text(
+            "# Open\n\n## §1 First\n" + "\n".join(f"- item {i}" for i in range(14)) + "\n\n## §1 Dup\n- x\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "_wiki" / "threads-parked.md").write_text(
+            "# Parked\n\n## §2 Overdue\n- wake_after: 2020-01-01\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        alerts, warns = check_project(proj, dt.date(2026, 1, 1))
+        joined_a = "\n".join(alerts)
+        joined_w = "\n".join(warns)
+        assert "не git-репозиторий" in joined_a, joined_a
+        assert "AGENTS.md: 210 строк" in joined_a, joined_a
+        assert "дубль номера §1" in joined_a, joined_a
+        assert "15 непустых строк" in joined_a, joined_a
+        assert "наступил wake_after" in joined_w, joined_w
+
+        # Nonexistent path must report error
+        na, _ = check_project(root / "missing-dir", dt.date(2026, 1, 1))
+        assert any("не найдена" in x for x in na), na
+    print("check-storage.py --selftest: PASS (6 detectors verified)")
+    return 0
+
+
+def main() -> int:
+    configure_stdio()
+    parser = argparse.ArgumentParser(description="Storage threshold checker for Agent Workspace Standard.")
+    parser.add_argument("--selftest", action="store_true", help="Run built-in self-test.")
+    parser.add_argument("--project", type=Path, help="Check a single project directory.")
+    parser.add_argument("--root", type=Path, help="Check all project directories under root.")
+    parser.add_argument("--global-agents", type=Path, help="Optional path to global AGENTS.md.")
+    args = parser.parse_args()
+
+    if args.selftest:
+        return selftest()
+
+    if not args.global_agents and not args.project and not args.root:
+        parser.print_help()
+        return 1
+
+    today = dt.date.today()
+    all_alerts: list[str] = []
+    all_warns: list[str] = []
+
+    if args.global_agents:
+        a, w = check_global_agents(args.global_agents)
+        all_alerts.extend(a)
+        all_warns.extend(w)
+
+    if args.project:
+        a, w = check_project(args.project.resolve(), today)
+        all_alerts.extend(a)
+        all_warns.extend(w)
+
+    if args.root:
+        root = args.root.resolve()
+        if not root.is_dir():
+            all_alerts.append(f"⚠ корневая папка не найдена: {root}")
+        else:
+            subs = discover_subordinate_dirs(root)
+            for child in sorted(root.iterdir()):
+                if not child.is_dir() or child.name.startswith(".") or child.name in SERVICE_DIRS:
+                    continue
+                a, w = check_project(child, today, is_subordinate=child.name.lower() in subs)
+                all_alerts.extend(a)
+                all_warns.extend(w)
+
+    for line in all_alerts:
+        print(line)
+    for line in all_warns:
+        print(line)
+    if not all_alerts and not all_warns:
+        print("OK: все проверки в пределах порогов.")
+    return 1 if all_alerts else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
