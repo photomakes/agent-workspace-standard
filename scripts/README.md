@@ -30,6 +30,15 @@
   python3 scripts/storage/wiki-toc.py --wiki /path/to/_llm-wiki --write
   ```
 
+- **`find-promoted-duplicates.py`** — ищет дубли между `<проект>/_wiki/` и общей базой `_llm-wiki/` (или глобальным `AGENTS.md`), а также правила, повторившиеся в 3+ проектах.
+  ```bash
+  # Самотест
+  python3 scripts/storage/find-promoted-duplicates.py --selftest
+
+  # Поиск дублей и кандидатов в глобальные правила
+  python3 scripts/storage/find-promoted-duplicates.py --root /path/to/workspace --global-agents ~/.gemini/config/AGENTS.md
+  ```
+
 ---
 
 ## 2. Базовые хуки-сторожа (`scripts/hooks/`)
@@ -38,7 +47,9 @@
 |---|---|---|
 | `secret_guard.py` | `PreToolUse` | Запрещает чтение `.env` / `.secrets/` / приватных SSH-ключей, дампы окружения и передачу сырых токенов в промпт субагента |
 | `git_push_guard.py` | `PreToolUse` | Требует подтверждения (или блокирует) на любой `git push` |
+| `git_add_all_guard.py` | `PreToolUse` | Запрещает `git add -A / --all / -u / . / *` и `git commit -a / -am` в общих репозиториях (список задаётся через `GIT_ADD_GUARD_REPOS`) |
 | `irreversible_guard.py` | `PreToolUse` | Останавливает `rm -rf`, `Remove-Item -Recurse -Force`, `git reset --hard`, `git clean -f`, `DROP TABLE`, `DELETE FROM` без `WHERE` |
+| `kill_by_name_guard.py` | `PreToolUse` | Запрещает завершение процессов по имени (`pkill`, `killall`, `taskkill /IM`, `Stop-Process -Name`); требует явный PID |
 | `wake_after_reminder.py` | `SessionStart` | Напоминает на старте сессии о просроченных датах `wake_after: YYYY-MM-DD` в `_wiki/threads-*.md` |
 
 ### Мультихарнесс-поддержка

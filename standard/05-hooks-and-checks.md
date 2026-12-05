@@ -22,20 +22,22 @@
 
 ## 3. Базовый набор хуков (референсная реализация)
 
-В папке [scripts/hooks/](../scripts/hooks/) лежат 4 универсальных кроссплатформенных хука на стандартной библиотеке Python 3 (без внешних зависимостей, с поддержкой протоколов **Antigravity JSON** и **exit code 2** для **Claude Code / Codex / DeepSeek Harness `dsh`**):
+В папке [scripts/hooks/](../scripts/hooks/) лежат 6 универсальных кроссплатформенных хуков на стандартной библиотеке Python 3 (без внешних зависимостей, с поддержкой протоколов **Antigravity JSON** и **exit code 2** для **Claude Code / Codex / DeepSeek Harness `dsh`**):
 
 | Хук | Событие | Что защищает |
 |---|---|---|
 | `secret_guard.py` | `PreToolUse` | Запрещает читать `.env`, `.secrets/`, приватные SSH-ключи и печатать секреты / переменные окружения в вывод команд |
 | `git_push_guard.py` | `PreToolUse` | Блокирует или требует подтверждения на любой `git push` (чтобы агент не отправил изменения в удалённый репозиторий самовольно) |
-| `irreversible_guard.py` | `PreToolUse` | Останавливает разрушительные команды (`rm -rf`, `git reset --hard`, `git clean -fd`, `DROP TABLE`, форматирование и т.п.) |
+| `git_add_all_guard.py` | `PreToolUse` | Запрещает `git add -A / --all / -u / . / *` и `git commit -a / -am` в общих репозиториях (чтобы не захватить чужие правки) |
+| `irreversible_guard.py` | `PreToolUse` | Останавливает разрушительные команды (`rm -rf`, `git reset --hard`, `git clean -fd`, `DROP TABLE`, `DELETE FROM` без `WHERE`) |
+| `kill_by_name_guard.py` | `PreToolUse` | Запрещает завершать процессы по общему имени (`pkill`, `killall`, `taskkill /IM`, `Stop-Process -Name`); требует точный PID |
 | `wake_after_reminder.py` | `SessionStart` | Сканирует `_wiki/threads-parked.md` и напоминает на старте сессии о задачах, у которых наступила дата `wake_after: YYYY-MM-DD` |
 
 ---
 
 ## 4. Скрипты контроля хранилищ (`scripts/storage/`)
 
-Два базовых Python-скрипта (также с `--selftest` и без привязки к ОС/путям):
+Три базовых Python-скрипта (также с `--selftest` и без привязки к ОС/путям):
 
 1. **[check-storage.py](../scripts/storage/check-storage.py)** — проверяет один проект или целую папку проектов по порогам ярусов A–D:
    - длина `AGENTS.md` (предупреждение > 150 строк, жёсткий порог > 200 строк);
@@ -44,3 +46,4 @@
    - просроченные даты `wake_after` в `_wiki/threads-parked.md`;
    - размеры `_wiki/index.md`, `README.md`, страниц вики и логов.
 2. **[wiki-toc.py](../scripts/storage/wiki-toc.py)** — собирает оглавление `wiki/index.md` из шапок (`**Суть:**`, `**Ищут:**`), обновляет `## Оглавление` в `*reasons*.md`, проверяет размеры файлов и битые `[[wikilinks]]`.
+3. **[find-promoted-duplicates.py](../scripts/storage/find-promoted-duplicates.py)** — ищет дубли между `_wiki/` проектов и общей базой `_llm-wiki/` (или глобальным `AGENTS.md`), а также правила, повторившиеся в 3+ проектах (кандидаты в глобальные).

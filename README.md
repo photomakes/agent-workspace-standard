@@ -55,9 +55,9 @@
 4. Введите 5-шаговый ритуал закрытия сессии ([06-sessions-subagents-and-lint.md](standard/06-sessions-subagents-and-lint.md)).
 
 ### Уровень 3 — Автоматизация и защита (полный набор)
-1. Подключите порогомер [scripts/storage/check-storage.py](scripts/storage/check-storage.py) и сборщик оглавлений [scripts/storage/wiki-toc.py](scripts/storage/wiki-toc.py).
-2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет несанкционированного `git push`, тормоз необратимых команд, будильник `wake_after`).
-3. Заведите профиль независимого ревьюера ([templates/reviewer-subagent.md](templates/reviewer-subagent.md)) и раз в месяц прогоняйте системный линт.
+1. Подключите порогомер [scripts/storage/check-storage.py](scripts/storage/check-storage.py), сборщик оглавлений [scripts/storage/wiki-toc.py](scripts/storage/wiki-toc.py) и детектор дублей [scripts/storage/find-promoted-duplicates.py](scripts/storage/find-promoted-duplicates.py).
+2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет `git push` без подтверждения, запрет `git add -A` в общих репо, тормоз необратимых команд, запрет убийства процессов по имени, будильник `wake_after`).
+3. Заведите профили чистых read-only субагентов ([reviewer-subagent.md](templates/reviewer-subagent.md), [blind-reader-subagent.md](templates/blind-reader-subagent.md), [extractor-subagent.md](templates/extractor-subagent.md)) и 6 базовых навыков из [templates/skills/](templates/skills/).
 4. Если у вас **5+ проектов** — посмотрите опциональный режим «Штаб» в [examples/portfolio-hub.md](examples/portfolio-hub.md).
 
 ---
@@ -82,8 +82,8 @@
 | [adapters/harnesses-and-os.md](adapters/harnesses-and-os.md) | Сводная матрица подключения для **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **DeepSeek Harness (`dsh`)** и ОС (**Windows**, **macOS/Linux**) |
 | [examples/portfolio-hub.md](examples/portfolio-hub.md) | Опциональное расширение для портфеля из 5+ проектов: центральный «штаб», общие `tools/`, реестр поручений `threads-delegated.md` |
 | [examples/solo-founder-profile.md](examples/solo-founder-profile.md) | Пример настройки под соло-основателя (делегирование профессиональных вопросов ролям-субагентам) |
-| [templates/](templates/) | Готовые Markdown-болванки: глобальный и проектный `AGENTS.md`, `_wiki/`, `SKILL.md`, `reasons.md`, профиль ревьюера |
-| [scripts/](scripts/README.md) | Кроссплатформенные Python-скрипты с самотестами: `check-storage.py`, `wiki-toc.py` и 4 универсальных хука с `*.test.py` |
+| [templates/](templates/) | Готовые Markdown-болванки: глобальный и проектный `AGENTS.md`, `_wiki/`, `SKILL.md`, `reasons.md`, 3 профиля субагентов (`reviewer`, `blind-reader`, `extractor`) и 6 готовых навыков в `templates/skills/` |
+| [scripts/](scripts/README.md) | Кроссплатформенные Python-скрипты с самотестами: `check-storage.py`, `wiki-toc.py`, `find-promoted-duplicates.py` и 6 универсальных хуков с `*.test.py` |
 
 ---
 
