@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Auto-builder for wiki/index.md, project _wiki/index.md (with toc markers and subfolders), and ## Оглавление in *reasons*.md + validation.
+"""Auto-builder for wiki/index.md, skills/candidates/index.md, project _wiki/index.md (with toc markers and subfolders), and ## Оглавление in *reasons*.md + validation.
 
 Usage:
   python3 wiki-toc.py --selftest
   python3 wiki-toc.py --wiki /path/to/_llm-wiki [--write]
   python3 wiki-toc.py --project /path/to/project [--write]
 """
-# sync-version: 2
+# sync-version: 3
 from __future__ import annotations
 
 import argparse
@@ -31,12 +31,21 @@ PROJECT_SECTION_ORDER = [
 PROJECT_CORE_FILES = ("README.md", "AGENTS.md", "threads-open.md", "threads-parked.md", "threads-delegated.md", "log.md")
 
 LIMIT_WIKI_BYTES = 60_000
+LIMIT_CANDIDATE_BYTES = 40_000
 LIMIT_SKILL_LINES = 500
+LIMIT_SKILL_DESC_WARN = 350
+LIMIT_SKILL_DESC_ERR = 500
+LIMIT_SKILL_DESC_TOTAL_WARN = 8_500
+LIMIT_SKILL_DESC_TOTAL_ERR = 10_000
 LIMIT_REASONS_SEC_BYTES = 8_000
 LIMIT_HEADER_LINES = 25
 LIMIT_SUT_CHARS = 200
 LIMIT_ISHCHUT_CHARS = 150
 LIMIT_LINE_CHARS = 480
+
+TABLE_SEP_RE = re.compile(r"^\|\s*:?-{3,}:?\s*\|")
+YAML_BLOCK_SCALAR_RE = re.compile(r"^[>|][+-]?\d*(?:\s+#.*)?$")
+STUB_MARKER_RE = re.compile(r"ЗАГЛУШКА", re.IGNORECASE)
 
 
 def configure_stdio() -> None:
@@ -234,15 +243,199 @@ def check_wiki(wiki_root: Path, write: bool = False) -> tuple[list[str], list[st
 
     skills_dir = wiki_root / "skills"
     if skills_dir.is_dir():
-        for sk in sorted(skills_dir.rglob("SKILL.md")):
-            rel = sk.relative_to(skills_dir)
-            if "history" in rel.parts or "candidates" in rel.parts:
+        total_desc_chars = 0
+        for d in sorted(skills_dir.iterdir()):
+            if not d.is_dir() or d.name.startswith(".") or d.name in ("candidates", "history"):
                 continue
-            nlines = len(sk.read_text(encoding="utf-8", errors="replace").splitlines())
+            sk = d / "SKILL.md"
+            if not sk.is_file():
+                errors.append(f"⚠ skills/{d.name}: отсутствует SKILL.md")
+                continue
+            txt = sk.read_text(encoding="utf-8", errors="replace")
+            nlines = len(txt.splitlines())
+            nv, dv = parse_skill_frontmatter(txt)
+            if nv != d.name:
+                errors.append(f"⚠ skills/{d.name}/SKILL.md: name={nv!r} не совпадает с именем папки")
+            if not dv:
+                errors.append(f"⚠ skills/{d.name}/SKILL.md: пустой description")
+            else:
+                total_desc_chars += len(dv)
+                if len(dv) > LIMIT_SKILL_DESC_ERR:
+                    errors.append(f"⚠ skills/{d.name}/SKILL.md: description {len(dv)} симв. > {LIMIT_SKILL_DESC_ERR}")
+                elif len(dv) > LIMIT_SKILL_DESC_WARN:
+                    warns.append(f"⏳ skills/{d.name}/SKILL.md: description {len(dv)} симв. > {LIMIT_SKILL_DESC_WARN}")
             if nlines > LIMIT_SKILL_LINES:
-                errors.append(f"⚠ skills/{rel.as_posix()}: {nlines} строк > {LIMIT_SKILL_LINES}")
+                errors.append(f"⚠ skills/{d.name}/SKILL.md: {nlines} строк > {LIMIT_SKILL_LINES}")
+        if total_desc_chars > LIMIT_SKILL_DESC_TOTAL_ERR:
+            errors.append(f"⚠ skills/: суммарный description {total_desc_chars} симв. > {LIMIT_SKILL_DESC_TOTAL_ERR}")
+        elif total_desc_chars > LIMIT_SKILL_DESC_TOTAL_WARN:
+            warns.append(f"⏳ skills/: суммарный description {total_desc_chars} симв. > {LIMIT_SKILL_DESC_TOTAL_WARN}")
+
+        cand_dir = skills_dir / "candidates"
+        if cand_dir.is_dir():
+            c_idx = cand_dir / "index.md"
+            c_changed = update_toc_block(c_idx, build_candidates_toc(cand_dir), write=write)
+            if c_changed and not write:
+                warns.append("⏳ skills/candidates/index.md: оглавление устарело (запустите с --write)")
+            for cp in iter_live_candidates(cand_dir):
+                sz = cp.stat().st_size
+                if sz > LIMIT_CANDIDATE_BYTES:
+                    errors.append(f"⚠ skills/candidates/{cp.name}: {sz} Б > {LIMIT_CANDIDATE_BYTES} Б")
+                head5 = "\n".join(cp.read_text(encoding="utf-8", errors="replace").splitlines()[:5])
+                if STUB_MARKER_RE.search(head5):
+                    errors.append(f"⚠ skills/candidates/{cp.name}: файл-заглушка в живой папке (перенести в history/)")
 
     return errors, warns
+
+
+def _unquote_yaml_scalar(val: str) -> str:
+    s = val.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        inner = s[1:-1]
+        return inner.replace(r'\"', '"').replace(r"\\", "\\").replace(r"\n", "\n")
+    if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
+        return s[1:-1].replace("''", "'")
+    return s
+
+
+def parse_skill_frontmatter(text: str) -> tuple[str, str]:
+    clean = text.lstrip("\ufeff")
+    m = re.match(r"^---\r?\n(.*?)\r?\n---", clean, re.S)
+    if not m:
+        return "", ""
+    fm = m.group(1)
+    name = ""
+    desc = ""
+    m_name = re.search(r"^name:\s*(.+)$", fm, re.MULTILINE)
+    if m_name:
+        name = _unquote_yaml_scalar(m_name.group(1))
+    lines = fm.splitlines()
+    for idx, ln in enumerate(lines):
+        if ln.startswith("description:"):
+            val = ln[len("description:"):].strip()
+            if YAML_BLOCK_SCALAR_RE.match(val):
+                buf: list[str] = []
+                for sub in lines[idx + 1 :]:
+                    if sub.startswith((" ", "\t")) or sub.strip() == "":
+                        buf.append(sub.strip())
+                    else:
+                        break
+                desc = " ".join(x for x in buf if x)
+            else:
+                buf = [val] if val else []
+                for sub in lines[idx + 1 :]:
+                    if sub.startswith((" ", "\t")) and sub.strip():
+                        buf.append(sub.strip())
+                    else:
+                        break
+                desc = _unquote_yaml_scalar(" ".join(buf))
+            break
+    return name, desc
+
+
+def _short_cell(text: str, max_len: int) -> str:
+    s = re.sub(r"\s+", " ", text).replace("|", "/").strip()
+    return (s[: max_len - 1].rstrip() + "…") if len(s) > max_len else s
+
+
+def iter_live_candidates(cand_dir: Path) -> list[Path]:
+    return [
+        p
+        for p in sorted(cand_dir.glob("*.md"))
+        if p.is_file() and p.name.lower() not in ("index.md", "readme.md")
+    ]
+
+
+def parse_candidate_meta(path: Path) -> dict[str, object]:
+    lines = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff").splitlines()
+    h1, found_h1, sut, status_raw, branch, in_fence = path.stem, False, "", "", "—", False
+    i, limit = 0, min(35, len(lines))
+    while i < limit:
+        ln = lines[i]
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            i += 1
+            continue
+        if in_fence:
+            i += 1
+            continue
+        if not found_h1 and ln.startswith("# "):
+            raw_h1 = ln[2:].strip()
+            found_h1 = True
+            h1 = raw_h1[: raw_h1.index("»") + 1].strip() if raw_h1.startswith("«") and "»" in raw_h1 else raw_h1.split(" — ", 1)[0].strip()
+        elif ln.startswith("**Суть:**"):
+            parts = [ln[len("**Суть:**"):].strip()]
+            j = i + 1
+            while j < limit:
+                nxt = lines[j].strip()
+                if not nxt or nxt.startswith(("**", "#", "---", "```")):
+                    break
+                parts.append(nxt)
+                j += 1
+            sut = " ".join(p for p in parts if p)
+            i = j - 1
+        elif ln.startswith("**Статус:**"):
+            status_raw = ln[len("**Статус:**"):].strip()
+        elif ln.startswith("**Ветка:**"):
+            branch = ln[len("**Ветка:**"):].strip()
+        i += 1
+    if "**Ветка:**" in status_raw:
+        before, after = status_raw.split("**Ветка:**", 1)
+        status_raw = before.strip(" .*")
+        b_val = re.split(r"(?:\*\*)?Счёт контекстов", after, maxsplit=1)[0].strip(" .*")
+        if b_val:
+            branch = b_val
+    first_h1_low = next((ln.lower() for ln in lines[:10] if ln.startswith("# ")), "")
+    is_branch = "ветка дерева навыков" in first_h1_low or status_raw.lower().startswith("ветка")
+    if is_branch:
+        branch = "сама ветка"
+    ctx_rows, in_ctx, seen_sep = 0, False, False
+    for ln in lines:
+        if ln.startswith("## Статус и счёт контекстов"):
+            in_ctx, seen_sep = True, False
+            continue
+        if in_ctx and ln.startswith("## "):
+            break
+        if in_ctx and ln.startswith("|"):
+            if TABLE_SEP_RE.match(ln):
+                seen_sep = True
+                continue
+            if seen_sep:
+                ctx_rows += 1
+    has_ready = "⏫" in status_raw or "⏫" in h1
+    status_short = re.split(r"(?:\*\*)?Счёт контекстов", status_raw, maxsplit=1)[0].strip(" .*")
+    if is_branch:
+        status_short = "ветка ⏫" if has_ready else "ветка"
+    elif not status_short:
+        status_short = "кандидат ⏫" if has_ready else "кандидат"
+    else:
+        status_short = _short_cell(status_short, 85)
+        if has_ready and "⏫" not in status_short:
+            status_short = f"{status_short} ⏫"
+    return {
+        "name": _short_cell(h1, 70),
+        "sut": _short_cell(sut, 210),
+        "branch": _short_cell(branch, 55),
+        "status": status_short,
+        "ctx_rows": ctx_rows,
+        "is_branch": is_branch,
+        "has_ready": has_ready,
+        "file": path.name,
+    }
+
+
+def build_candidates_toc(cand_dir: Path) -> str:
+    items = [parse_candidate_meta(p) for p in iter_live_candidates(cand_dir)]
+    items.sort(key=lambda m: (0 if m["is_branch"] else (1 if m["has_ready"] else 2), str(m["file"]).lower()))
+    out = [
+        f"Всего живых записей: **{len(items)}** (ветки 🌿 → готовые к рассмотрению ⏫ → остальные).",
+        "",
+        "| Кандидат | Суть | Ветка | Статус | Записей | Файл |",
+        "|---|---|---|---|---|---|",
+    ]
+    for m in items:
+        out.append(f"| {m['name']} | {m['sut']} | {m['branch']} | {m['status']} | {m['ctx_rows']} | `{m['file']}` |")
+    return "\n".join(out)
 
 
 def iter_project_wiki_pages(wiki_dir: Path) -> list[Path]:
@@ -381,10 +574,34 @@ def selftest() -> int:
         p_idx = (proj / "_wiki" / "index.md").read_text(encoding="utf-8")
         assert "decisions/design/colors.md" in p_idx and "Решения / design" in p_idx, p_idx
 
+        # Skills description budget & candidates auto-index checks
+        (root / "skills" / "demo-skill").mkdir(parents=True)
+        (root / "skills" / "demo-skill" / "SKILL.md").write_text(
+            "---\nname: demo-skill\ndescription: " + ("а" * 520) + "\n---\n# Demo\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (root / "skills" / "candidates").mkdir(parents=True)
+        (root / "skills" / "candidates" / "index.md").write_text(
+            f"# Кандидаты\n\n{TOC_START}\n{TOC_END}\n", encoding="utf-8", newline="\n"
+        )
+        (root / "skills" / "candidates" / "demo-cand.md").write_text(
+            "# «Демо» — кандидат\n\n**Суть:** строка 1\nстрока 2.\n**Статус:** кандидат ⏫.\n\n"
+            "## Статус и счёт контекстов\n| Дата | Проект |\n| --- | --- |\n| 2026-12-01 | p1 |\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        se, sw = check_wiki(root, write=False)
+        assert any("description 520 симв." in e for e in se), se
+        assert any("skills/candidates/index.md" in w for w in sw), sw
+        check_wiki(root, write=True)
+        c_idx_txt = (root / "skills" / "candidates" / "index.md").read_text(encoding="utf-8")
+        assert "demo-cand.md" in c_idx_txt and "строка 1 строка 2." in c_idx_txt, c_idx_txt
+
         # Nonexistent wiki root must error
         ne, _ = check_wiki(root / "missing-wiki", write=False)
         assert any("не найдена" in x for x in ne), ne
-    print("wiki-toc.py --selftest: PASS (7 detectors + project subfolders + --write verified)")
+    print("wiki-toc.py --selftest: PASS (skills desc + candidates auto-index + project subfolders + --write verified)")
     return 0
 
 
