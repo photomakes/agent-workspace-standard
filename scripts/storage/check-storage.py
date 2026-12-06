@@ -6,6 +6,7 @@ Usage:
   python3 check-storage.py --project /path/to/project
   python3 check-storage.py --root /path/to/workspace [--global-agents /path/to/AGENTS.md]
 """
+# sync-version: 2
 from __future__ import annotations
 
 import argparse
@@ -14,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 SERVICE_DIRS = {"_llm-wiki", "_agent-backup", "_logs"}
@@ -40,6 +42,11 @@ SECTION_NUM_RE = re.compile(r"^##\s+§(\d+)\b")
 WAKE_DATE_RE = re.compile(r"wake_after\*{0,2}\s*:\*{0,2}\s*~?(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
 WAKE_WORD_RE = re.compile(r"wake_after\*{0,2}\s*:", re.IGNORECASE)
 WAKE_EVENT_RE = re.compile(r"Событие пробуждения(?:\s*\([^)]*\))?\*{0,2}\s*:", re.IGNORECASE)
+ROTATED_LOG_RE = re.compile(r"^log-\d{4}-\d{2}\.md$", re.IGNORECASE)
+MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+HIST_HEADING_RE = re.compile(r"^##\s+История(\s|$)", re.IGNORECASE)
+TEMP_TAIL_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$)|(?:^|[-_])draft(?:[-_.]|$))", re.IGNORECASE)
+TEMP_TAIL_NO_DRAFT_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$))", re.IGNORECASE)
 
 
 def configure_stdio() -> None:
@@ -214,6 +221,120 @@ def check_threads_parked(project: Path, open_nums: set[str], today: dt.date) -> 
     return alerts, warns
 
 
+def _strip_code_blocks_and_inline(text: str) -> str:
+    out: list[str] = []
+    in_fence = False
+    for ln in text.splitlines():
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(re.sub(r"`[^`]*`", "_", ln))
+    return "\n".join(out)
+
+
+def _strip_fenced_only(lines: list[str]) -> list[tuple[int, str]]:
+    out: list[tuple[int, str]] = []
+    in_fence = False
+    for idx, ln in enumerate(lines, 1):
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append((idx, ln))
+    return out
+
+
+def _iter_live_wiki_pages(wiki_dir: Path) -> list[Path]:
+    sub_indexed_dirs: set[Path] = set()
+    for idx_file in wiki_dir.rglob("index.md"):
+        if idx_file.parent == wiki_dir:
+            continue
+        rel_parts = idx_file.relative_to(wiki_dir).parts
+        if any(pt.startswith(".") or pt.lower() in ("history", "archive", "sessions") for pt in rel_parts):
+            continue
+        sub_indexed_dirs.add(idx_file.parent)
+
+    pages: list[Path] = []
+    for p in sorted(wiki_dir.rglob("*.md")):
+        rel = p.relative_to(wiki_dir)
+        if any(pt.startswith(".") or pt.lower() in ("history", "archive", "sessions") for pt in rel.parts[:-1]):
+            continue
+        if p == wiki_dir / "index.md" or ROTATED_LOG_RE.match(p.name):
+            continue
+        if any(parent in sub_indexed_dirs for parent in p.parents):
+            if p.parent in sub_indexed_dirs and p.name.lower() == "index.md":
+                pages.append(p)
+            continue
+        pages.append(p)
+    return pages
+
+
+def check_wiki_integrity(project: Path, wiki_dir: Path) -> tuple[list[str], list[str]]:
+    alerts: list[str] = []
+    warns: list[str] = []
+    live_pages = _iter_live_wiki_pages(wiki_dir)
+
+    idx = wiki_dir / "index.md"
+    if idx.is_file():
+        idx_txt = _strip_code_blocks_and_inline(idx.read_text(encoding="utf-8", errors="replace"))
+        linked_resolved: set[Path] = set()
+        for m in MD_LINK_RE.finditer(idx_txt):
+            raw_target = m.group(1).strip().strip("<>")
+            if raw_target.lower().startswith(("http://", "https://", "mailto:", "#", "file:")):
+                continue
+            target_no_anchor = urllib.parse.unquote(raw_target.split("#", 1)[0])
+            if not target_no_anchor:
+                continue
+            resolved = (idx.parent / target_no_anchor).resolve()
+            if not resolved.exists():
+                alerts.append(f"⚠ {project.name}/_wiki/index.md: битая ссылка -> {raw_target}")
+            else:
+                linked_resolved.add(resolved)
+        for lp in live_pages:
+            if lp.resolve() not in linked_resolved:
+                rel_p = lp.relative_to(wiki_dir).as_posix()
+                alerts.append(f"⚠ {project.name}/_wiki/index.md: забыта живая страница {rel_p}")
+
+    skip_hist = {"readme.md", "agents.md", "log.md", "threads-open.md", "threads-parked.md", "threads-delegated.md"}
+    for lp in live_pages:
+        rel_p = lp.relative_to(wiki_dir).as_posix()
+        raw_text = lp.read_text(encoding="utf-8", errors="replace")
+        if lp.name.lower() not in skip_hist:
+            for line_no, ln in _strip_fenced_only(raw_text.splitlines()):
+                if HIST_HEADING_RE.match(ln):
+                    alerts.append(f"⚠ {project.name}/_wiki/{rel_p}:L{line_no} — встроенный раздел «История» в живом файле (вынести в history/)")
+        clean_txt = _strip_code_blocks_and_inline(raw_text)
+        broken: set[str] = set()
+        for m in MD_LINK_RE.finditer(clean_txt):
+            raw_target = m.group(1).strip().strip("<>")
+            if raw_target.lower().startswith(("http://", "https://", "mailto:", "#", "file:")):
+                continue
+            target_no_anchor = urllib.parse.unquote(raw_target.split("#", 1)[0])
+            if not target_no_anchor or not target_no_anchor.lower().endswith(".md"):
+                continue
+            if not (lp.parent / target_no_anchor).resolve().exists():
+                broken.add(raw_target)
+        for bt in sorted(broken):
+            alerts.append(f"⚠ {project.name}/_wiki/{rel_p}: битая ссылка -> {bt}")
+
+    for f in sorted(project.iterdir()):
+        if f.is_file() and TEMP_TAIL_RE.search(f.name):
+            warns.append(f"⏳ {project.name}/{f.name}: похож на забытый временный файл")
+    for wf in sorted(wiki_dir.rglob("*")):
+        if not wf.is_file():
+            continue
+        rel_parts = wf.relative_to(wiki_dir).parts
+        lower_dirs = {pt.lower() for pt in rel_parts[:-1]}
+        if any(pt.startswith(".") for pt in rel_parts[:-1]) or (lower_dirs & {"history", "archive", "sessions"}):
+            continue
+        pat = TEMP_TAIL_NO_DRAFT_RE if "drafts" in lower_dirs else TEMP_TAIL_RE
+        if pat.search(wf.name):
+            warns.append(f"⏳ {project.name}/_wiki/{wf.relative_to(wiki_dir).as_posix()}: похож на забытый временный файл")
+
+    return alerts, warns
+
+
 def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -> tuple[list[str], list[str]]:
     if not project.is_dir():
         return [f"⚠ папка проекта не найдена: {project}"], []
@@ -250,6 +371,10 @@ def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -
         alerts.extend(a_p)
         warns.extend(w_p)
 
+        a_w, w_w = check_wiki_integrity(project, wiki_dir)
+        alerts.extend(a_w)
+        warns.extend(w_w)
+
         for md in sorted(wiki_dir.rglob("*.md")):
             rel = md.relative_to(wiki_dir)
             if rel.as_posix() in ("index.md", "threads-open.md"):
@@ -284,6 +409,17 @@ def selftest() -> int:
             encoding="utf-8",
             newline="\n",
         )
+        (proj / "_wiki" / "index.md").write_text(
+            "# Index\n\n- [`threads-open.md`](threads-open.md)\n- [Parked](threads-parked.md)\n- [Broken](missing.md)\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "_wiki" / "orphan.md").write_text(
+            "# Orphan\n\nSee [nope](nope.md).\n\n## История\n- old\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "session-start-tmp.md").write_text("tmp\n", encoding="utf-8", newline="\n")
         alerts, warns = check_project(proj, dt.date(2026, 1, 1))
         joined_a = "\n".join(alerts)
         joined_w = "\n".join(warns)
@@ -292,11 +428,16 @@ def selftest() -> int:
         assert "дубль номера §1" in joined_a, joined_a
         assert "15 непустых строк" in joined_a, joined_a
         assert "наступил wake_after" in joined_w, joined_w
+        assert "index.md: битая ссылка -> missing.md" in joined_a, joined_a
+        assert "index.md: забыта живая страница orphan.md" in joined_a, joined_a
+        assert "orphan.md: битая ссылка -> nope.md" in joined_a, joined_a
+        assert "встроенный раздел «История»" in joined_a, joined_a
+        assert "похож на забытый временный файл" in joined_w, joined_w
 
         # Nonexistent path must report error
         na, _ = check_project(root / "missing-dir", dt.date(2026, 1, 1))
         assert any("не найдена" in x for x in na), na
-    print("check-storage.py --selftest: PASS (6 detectors verified)")
+    print("check-storage.py --selftest: PASS (11 detectors verified)")
     return 0
 
 

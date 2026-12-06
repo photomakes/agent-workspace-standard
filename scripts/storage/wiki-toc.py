@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Auto-builder for wiki/index.md and ## Оглавление in *reasons*.md + validation of limits, headers, and [[wikilinks]].
+"""Auto-builder for wiki/index.md, project _wiki/index.md (with toc markers and subfolders), and ## Оглавление in *reasons*.md + validation.
 
 Usage:
   python3 wiki-toc.py --selftest
-  python3 wiki-toc.py --wiki /path/to/_llm-wiki
-  python3 wiki-toc.py --wiki /path/to/_llm-wiki --write
+  python3 wiki-toc.py --wiki /path/to/_llm-wiki [--write]
+  python3 wiki-toc.py --project /path/to/project [--write]
 """
+# sync-version: 2
 from __future__ import annotations
 
 import argparse
@@ -19,6 +20,15 @@ TOC_END = "<!-- toc:end -->"
 HIST_HEADING_RE = re.compile(r"^##\s+История(\s|$)", re.IGNORECASE)
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+ROTATED_LOG_RE = re.compile(r"^log-\d{4}-\d{2}\.md$", re.IGNORECASE)
+
+PROJECT_SECTION_ORDER = [
+    ("", "Каркас и реестры"),
+    ("decisions", "Решения"),
+    ("research", "Исследования"),
+    ("drafts", "Черновики"),
+]
+PROJECT_CORE_FILES = ("README.md", "AGENTS.md", "threads-open.md", "threads-parked.md", "threads-delegated.md", "log.md")
 
 LIMIT_WIKI_BYTES = 60_000
 LIMIT_SKILL_LINES = 500
@@ -235,6 +245,99 @@ def check_wiki(wiki_root: Path, write: bool = False) -> tuple[list[str], list[st
     return errors, warns
 
 
+def iter_project_wiki_pages(wiki_dir: Path) -> list[Path]:
+    """Collect live .md pages in a project _wiki/ (respecting subfolders with their own index.md)."""
+    sub_indexed_dirs: set[Path] = set()
+    for idx_file in wiki_dir.rglob("index.md"):
+        if idx_file.parent == wiki_dir:
+            continue
+        rel_parts = idx_file.relative_to(wiki_dir).parts
+        if any(pt.startswith(".") or pt.lower() in ("history", "archive", "sessions") for pt in rel_parts):
+            continue
+        sub_indexed_dirs.add(idx_file.parent)
+
+    pages: list[Path] = []
+    for p in sorted(wiki_dir.rglob("*.md")):
+        rel = p.relative_to(wiki_dir)
+        if any(pt.startswith(".") or pt.lower() in ("history", "archive", "sessions") for pt in rel.parts[:-1]):
+            continue
+        if p == wiki_dir / "index.md" or ROTATED_LOG_RE.match(p.name):
+            continue
+        if any(parent in sub_indexed_dirs for parent in p.parents):
+            if p.parent in sub_indexed_dirs and p.name.lower() == "index.md":
+                pages.append(p)
+            continue
+        pages.append(p)
+    return pages
+
+
+def _project_section_label(sec_key: str) -> str:
+    label_map = dict(PROJECT_SECTION_ORDER)
+    if sec_key in label_map:
+        return label_map[sec_key]
+    parts = sec_key.split("/")
+    head = label_map.get(parts[0], parts[0])
+    return f"{head} / {' / '.join(parts[1:])}" if len(parts) > 1 else head
+
+
+def build_project_toc(wiki_dir: Path) -> str:
+    pages = iter_project_wiki_pages(wiki_dir)
+    grouped: dict[str, list[Path]] = {}
+    for p in pages:
+        rel = p.relative_to(wiki_dir)
+        sec_key = "" if len(rel.parts) == 1 else rel.parent.as_posix()
+        grouped.setdefault(sec_key, []).append(p)
+
+    known_roots = [k for k, _ in PROJECT_SECTION_ORDER]
+    ordered_keys: list[str] = []
+    for kr in known_roots:
+        if kr in grouped:
+            ordered_keys.append(kr)
+        if kr:
+            ordered_keys.extend(sorted(k for k in grouped if k.startswith(kr + "/")))
+    for k in sorted(grouped):
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+
+    out: list[str] = []
+    core_order = {name.lower(): idx for idx, name in enumerate(PROJECT_CORE_FILES)}
+    for sec_key in ordered_keys:
+        items = grouped[sec_key]
+        if sec_key == "":
+            items = sorted(items, key=lambda x: (core_order.get(x.name.lower(), 999), x.name.lower()))
+        else:
+            items = sorted(items, key=lambda x: x.relative_to(wiki_dir).as_posix().lower())
+        title = _project_section_label(sec_key)
+        out.append(f"## {title}" if not sec_key else f"## {title} (`{sec_key}/`)")
+        out.append("")
+        for p in items:
+            rel = p.relative_to(wiki_dir).as_posix()
+            meta = parse_page_meta(p)
+            h1 = str(meta["h1"])
+            sut = str(meta["sut"])
+            line = f"- [{h1}]({rel})" + (f" — {sut}" if sut else "")
+            if len(line) > LIMIT_LINE_CHARS:
+                line = line[: LIMIT_LINE_CHARS - 2].rstrip() + " …"
+            out.append(line)
+        out.append("")
+    return "\n".join(out).rstrip()
+
+
+def check_project_wiki(project_dir: Path, write: bool = False) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warns: list[str] = []
+    wiki_dir = project_dir / "_wiki"
+    idx = wiki_dir / "index.md"
+    if not idx.is_file():
+        return [f"⚠ не найден {idx}"], []
+    txt = idx.read_text(encoding="utf-8", errors="replace")
+    if TOC_START in txt and TOC_END in txt:
+        changed = update_toc_block(idx, build_project_toc(wiki_dir), write=write)
+        if changed and not write:
+            warns.append(f"⏳ {project_dir.name}/_wiki/index.md: оглавление устарело (запустите с --write)")
+    return errors, warns
+
+
 def selftest() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -263,10 +366,25 @@ def selftest() -> int:
         idx_txt = (root / "wiki" / "index.md").read_text(encoding="utf-8")
         assert "[[sample]]" in idx_txt, idx_txt
 
+        # Project _wiki/index.md auto-build with subfolder support
+        proj = root / "demo-project"
+        (proj / "_wiki" / "decisions" / "design").mkdir(parents=True)
+        (proj / "_wiki" / "index.md").write_text(
+            f"# Карта\n\n{TOC_START}\n{TOC_END}\n", encoding="utf-8", newline="\n"
+        )
+        (proj / "_wiki" / "decisions" / "design" / "colors.md").write_text(
+            "# Цвета\n\n**Суть:** палитра.\n", encoding="utf-8", newline="\n"
+        )
+        pe, pw = check_project_wiki(proj, write=False)
+        assert not pe and any("оглавление устарело" in w for w in pw), (pe, pw)
+        check_project_wiki(proj, write=True)
+        p_idx = (proj / "_wiki" / "index.md").read_text(encoding="utf-8")
+        assert "decisions/design/colors.md" in p_idx and "Решения / design" in p_idx, p_idx
+
         # Nonexistent wiki root must error
         ne, _ = check_wiki(root / "missing-wiki", write=False)
         assert any("не найдена" in x for x in ne), ne
-    print("wiki-toc.py --selftest: PASS (6 detectors + code-fence ignore + --write verified)")
+    print("wiki-toc.py --selftest: PASS (7 detectors + project subfolders + --write verified)")
     return 0
 
 
@@ -275,17 +393,27 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Wiki index builder and validator.")
     parser.add_argument("--selftest", action="store_true", help="Run built-in self-test.")
     parser.add_argument("--wiki", type=Path, help="Path to _llm-wiki root directory.")
+    parser.add_argument("--project", type=Path, help="Path to a project directory with _wiki/index.md.")
     parser.add_argument("--write", action="store_true", help="Write updated index.md and reasons TOCs.")
     args = parser.parse_args()
 
     if args.selftest:
         return selftest()
 
-    if not args.wiki:
+    if not args.wiki and not args.project:
         parser.print_help()
         return 1
 
-    errors, warns = check_wiki(args.wiki.resolve(), write=args.write)
+    errors: list[str] = []
+    warns: list[str] = []
+    if args.wiki:
+        e1, w1 = check_wiki(args.wiki.resolve(), write=args.write)
+        errors.extend(e1)
+        warns.extend(w1)
+    if args.project:
+        e2, w2 = check_project_wiki(args.project.resolve(), write=args.write)
+        errors.extend(e2)
+        warns.extend(w2)
     for e in errors:
         print(e)
     for w in warns:
