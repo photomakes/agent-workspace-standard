@@ -18,16 +18,36 @@
   python3 scripts/storage/check-storage.py --root /path/to/workspace --global-agents ~/.gemini/config/AGENTS.md
   ```
 
-- **`wiki-toc.py`** — автосборка `wiki/index.md` из шапок страниц (`**Суть:**`, `**Ищут:**`), обновление `## Оглавление` в `*reasons*.md`, проверка лимитов и битых `[[wikilinks]]`.
+- **`wiki-toc.py`** — автосборка `wiki/index.md` общей вики (`--wiki`) и проектных `_wiki/index.md` с маркерами и подпапками (`--project`), обновление `## Оглавление` в `*reasons*.md`, проверка лимитов и битых `[[wikilinks]]`.
   ```bash
   # Самотест
   python3 scripts/storage/wiki-toc.py --selftest
 
-  # Проверка без записи
-  python3 scripts/storage/wiki-toc.py --wiki /path/to/_llm-wiki
+  # Обновление проектного _wiki/index.md (с маркерами <!-- toc:start/end -->)
+  python3 scripts/storage/wiki-toc.py --project /path/to/my-project --write
 
-  # Проверка и обновление оглавления
+  # Обновление общей вики
   python3 scripts/storage/wiki-toc.py --wiki /path/to/_llm-wiki --write
+  ```
+
+- **`init-project.py`** — автосоздание каркаса нового проекта по стандарту (`AGENTS.md`, `.gitattributes`, `.gitignore`, `_wiki/` с автоиндексом, `git init -b main` и опционально bare-зеркало).
+  ```bash
+  python3 scripts/storage/init-project.py --selftest
+  python3 scripts/storage/init-project.py /path/to/new-project [--mirror /path/to/mirrors] [--antigravity]
+  ```
+
+- **`threads-tool.py`** — автоперенос задач `## §N` из `_wiki/threads-open.md` в `_wiki/history/threads-closed-YYYY-MM.md` (`--close`) или `_wiki/threads-parked.md` (`--park`), а также поиск следующего свободного номера (`--next-id`).
+  ```bash
+  python3 scripts/storage/threads-tool.py --selftest
+  python3 scripts/storage/threads-tool.py --project . --next-id
+  python3 scripts/storage/threads-tool.py --project . --close 5 --note "готово"
+  python3 scripts/storage/threads-tool.py --project . --park 7 --wake-after 2027-01-15
+  ```
+
+- **`move-history.py`** — безопасный вынос встроенных разделов `## История` из живых `.md`-файлов в `_wiki/history/<имя>.md` (игнорирует блоки кода).
+  ```bash
+  python3 scripts/storage/move-history.py --selftest
+  python3 scripts/storage/move-history.py /path/to/project/_wiki --write
   ```
 
 - **`find-promoted-duplicates.py`** — ищет дубли между `<проект>/_wiki/` и общей базой `_llm-wiki/` (или глобальным `AGENTS.md`), а также правила, повторившиеся в 3+ проектах.

@@ -6,7 +6,7 @@ Usage:
   python3 check-storage.py --project /path/to/project
   python3 check-storage.py --root /path/to/workspace [--global-agents /path/to/AGENTS.md]
 """
-# sync-version: 2
+# sync-version: 3
 from __future__ import annotations
 
 import argparse
@@ -47,6 +47,7 @@ MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 HIST_HEADING_RE = re.compile(r"^##\s+История(\s|$)", re.IGNORECASE)
 TEMP_TAIL_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$)|(?:^|[-_])draft(?:[-_.]|$))", re.IGNORECASE)
 TEMP_TAIL_NO_DRAFT_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$))", re.IGNORECASE)
+LOG_ENTRY_DATE_RE = re.compile(r"^-\s+\*{0,2}(\d{4}-\d{2}-\d{2})\*{0,2}\b")
 
 
 def configure_stdio() -> None:
@@ -335,6 +336,52 @@ def check_wiki_integrity(project: Path, wiki_dir: Path) -> tuple[list[str], list
     return alerts, warns
 
 
+def check_log_order(log_path: Path, label: str) -> list[str]:
+    warns: list[str] = []
+    if not log_path.is_file():
+        return warns
+    prev_date: dt.date | None = None
+    for line_no, ln in enumerate(log_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        m = LOG_ENTRY_DATE_RE.match(ln)
+        if not m:
+            continue
+        try:
+            cur = dt.date.fromisoformat(m.group(1))
+        except ValueError:
+            continue
+        if prev_date is not None and cur > prev_date:
+            warns.append(
+                f"⏳ {label}:L{line_no} нарушен порядок «новые сверху» (дата {cur.isoformat()} новее предыдущей {prev_date.isoformat()})"
+            )
+            break
+        prev_date = cur
+    return warns
+
+
+def check_instruments_and_docs(project: Path) -> list[str]:
+    warns: list[str] = []
+    for base_name in ("scripts", "tools"):
+        hooks_dir = project / base_name / "hooks"
+        if hooks_dir.is_dir():
+            skip_hooks = {"_common.py", "run_all_tests.py", "post_tool_dispatch.py"}
+            for hf in sorted(hooks_dir.glob("*.py")):
+                if hf.name in skip_hooks or hf.name.endswith(".test.py"):
+                    continue
+                if not (hooks_dir / f"{hf.stem}.test.py").is_file():
+                    warns.append(f"⏳ {project.name}/{base_name}/hooks/{hf.name}: отсутствует тест {hf.stem}.test.py")
+        storage_dir = project / base_name / "storage"
+        if storage_dir.is_dir():
+            readme = (storage_dir / "README.md") if (storage_dir / "README.md").is_file() else (project / base_name / "README.md")
+            readme_txt = readme.read_text(encoding="utf-8", errors="replace") if readme.is_file() else ""
+            for sf in sorted(storage_dir.glob("*.py")):
+                txt = sf.read_text(encoding="utf-8", errors="replace")
+                if "--selftest" not in txt:
+                    warns.append(f"⏳ {project.name}/{base_name}/storage/{sf.name}: отсутствует флаг --selftest")
+                if readme_txt and sf.name not in readme_txt:
+                    warns.append(f"⏳ {project.name}/{base_name}/storage/{sf.name}: не упомянут в {readme.name}")
+    return warns
+
+
 def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -> tuple[list[str], list[str]]:
     if not project.is_dir():
         return [f"⚠ папка проекта не найдена: {project}"], []
@@ -386,9 +433,11 @@ def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -
             elif md.name == "log.md":
                 if sz > WIKI_LOG_ROTATE_BYTES:
                     warns.append(f"⏳ {project.name}/_wiki/log.md: {sz} Б > {WIKI_LOG_ROTATE_BYTES} Б (пора ротировать)")
+                warns.extend(check_log_order(md, f"{project.name}/_wiki/log.md"))
             elif sz > WIKI_PAGE_HARD_BYTES:
                 alerts.append(f"⚠ {project.name}/_wiki/{rel.as_posix()}: {sz} Б > {WIKI_PAGE_HARD_BYTES} Б")
 
+    warns.extend(check_instruments_and_docs(project))
     return alerts, warns
 
 
@@ -420,6 +469,16 @@ def selftest() -> int:
             newline="\n",
         )
         (proj / "session-start-tmp.md").write_text("tmp\n", encoding="utf-8", newline="\n")
+        (proj / "_wiki" / "log.md").write_text(
+            "# Log\n\n- **2026-10-01** — old\n- **2026-12-06** — newer below\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (proj / "scripts" / "hooks").mkdir(parents=True)
+        (proj / "scripts" / "hooks" / "untested_guard.py").write_text("# hook\n", encoding="utf-8", newline="\n")
+        (proj / "scripts" / "storage").mkdir(parents=True)
+        (proj / "scripts" / "README.md").write_text("# Scripts\n", encoding="utf-8", newline="\n")
+        (proj / "scripts" / "storage" / "no_test.py").write_text("# no selftest\n", encoding="utf-8", newline="\n")
         alerts, warns = check_project(proj, dt.date(2026, 1, 1))
         joined_a = "\n".join(alerts)
         joined_w = "\n".join(warns)
@@ -433,11 +492,15 @@ def selftest() -> int:
         assert "orphan.md: битая ссылка -> nope.md" in joined_a, joined_a
         assert "встроенный раздел «История»" in joined_a, joined_a
         assert "похож на забытый временный файл" in joined_w, joined_w
+        assert "нарушен порядок «новые сверху»" in joined_w, joined_w
+        assert "отсутствует тест untested_guard.test.py" in joined_w, joined_w
+        assert "отсутствует флаг --selftest" in joined_w, joined_w
+        assert "не упомянут в README.md" in joined_w, joined_w
 
         # Nonexistent path must report error
         na, _ = check_project(root / "missing-dir", dt.date(2026, 1, 1))
         assert any("не найдена" in x for x in na), na
-    print("check-storage.py --selftest: PASS (11 detectors verified)")
+    print("check-storage.py --selftest: PASS (15 detectors verified)")
     return 0
 
 

@@ -37,14 +37,18 @@
 
 ## 4. Скрипты контроля хранилищ (`scripts/storage/`)
 
-Три базовых Python-скрипта (также с `--selftest` и без привязки к ОС/путям):
+Шесть базовых Python-скриптов (все с `--selftest` и без привязки к ОС/путям):
 
 1. **[check-storage.py](../scripts/storage/check-storage.py)** — проверяет один проект или целую папку проектов по порогам ярусов A–D:
    - длина `AGENTS.md` (предупреждение > 150 строк, жёсткий порог > 200 строк);
    - размер `_wiki/threads-open.md` (≤ 25 КБ), число активных пунктов `## §N` (предупреждение > 5, потолок > 10), длина пункта (≤ 12 строк), дубли номеров `§N`;
    - наличие `.gitattributes` и состояние git;
    - просроченные даты `wake_after` в `_wiki/threads-parked.md`;
-   - размеры `_wiki/index.md`, `README.md`, страниц вики и логов;
-   - целостность проектного `_wiki/`: забытые живые страницы («сироты») и битые ссылки в `_wiki/index.md`, битые локальные `.md`-ссылки и встроенные разделы `## История` в живых страницах, забытые временные файлы (`*session-start*`, `*.tmp`, `*-tmp*`, `*-draft*`) в корне и `_wiki/`.
+   - размеры `_wiki/index.md`, `README.md`, страниц вики и логов, порядок «новые сверху» в `log.md`;
+   - целостность проектного `_wiki/`: забытые живые страницы («сироты») и битые ссылки в `_wiki/index.md`, битые локальные `.md`-ссылки и встроенные разделы `## История` в живых страницах, забытые временные файлы (`*session-start*`, `*.tmp`, `*-tmp*`, `*-draft*`) в корне и `_wiki/`;
+   - связка «прибор ↔ тест ↔ документация» (`*.test.py` для хуков, `--selftest` и запись в `README.md` для скриптов).
 2. **[wiki-toc.py](../scripts/storage/wiki-toc.py)** — собирает оглавление общей вики (`--wiki <путь> --write`) и проектных `_wiki/index.md` с маркерами `<!-- toc:start/end -->` и поддержкой подпапок (`--project <путь> --write`), обновляет `## Оглавление` в `*reasons*.md`, проверяет размеры файлов и битые `[[wikilinks]]`.
-3. **[find-promoted-duplicates.py](../scripts/storage/find-promoted-duplicates.py)** — ищет дубли между `_wiki/` проектов и общей базой `_llm-wiki/` (или глобальным `AGENTS.md`), а также правила, повторившиеся в 3+ проектах (кандидаты в глобальные).
+3. **[init-project.py](../scripts/storage/init-project.py)** — разворачивает каркас нового проекта по стандарту одной командой (`AGENTS.md`, `.gitattributes`, `.gitignore`, `_wiki/` с автоиндексом, git и опционально bare-зеркало).
+4. **[threads-tool.py](../scripts/storage/threads-tool.py)** — переносит задачи `## §N` из `threads-open.md` в `history/threads-closed-YYYY-MM.md` (`--close`) или `threads-parked.md` (`--park`), а также вычисляет следующий `--next-id`.
+5. **[move-history.py](../scripts/storage/move-history.py)** — безопасно выносит встроенные разделы `## История` из живых `.md`-страниц в `_wiki/history/<имя>.md`.
+6. **[find-promoted-duplicates.py](../scripts/storage/find-promoted-duplicates.py)** — ищет дубли между `_wiki/` проектов и общей базой `_llm-wiki/` (или глобальным `AGENTS.md`), а также правила, повторившиеся в 3+ проектах (кандидаты в глобальные).
