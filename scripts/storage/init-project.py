@@ -6,7 +6,7 @@ Usage:
   python3 init-project.py /path/to/new-project [--name my-app] [--mirror /path/to/mirrors] [--antigravity] [--no-git]
 Проверка: python3 scripts/storage/init-project.py --selftest
 """
-# sync-version: 1
+# sync-version: 2
 from __future__ import annotations
 
 import argparse
@@ -66,8 +66,6 @@ def init_project(
 ## 1. Стадия и суть проекта
 
 `{proj_name}` — описание проекта (заполнить в 2–3 строки).
-
-**На старте сессии прочитать `_wiki/threads-open.md`.**
 
 ## 2. Таблица раскладки
 
