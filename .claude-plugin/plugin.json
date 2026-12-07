@@ -1,0 +1,20 @@
+{
+  "name": "agent-workspace-standard",
+  "version": "1.0.0",
+  "description": "Vendor-neutral standard for AI agent workspaces: 6 skills (ws-*), 3 isolated read-only subagents, and 6 cross-platform safety hooks. Never modifies user AGENTS.md or _wiki/.",
+  "author": {
+    "name": "Agent Workspace Standard Contributors",
+    "url": "https://github.com/photomakes/agent-workspace-standard"
+  },
+  "homepage": "https://github.com/photomakes/agent-workspace-standard",
+  "repository": "https://github.com/photomakes/agent-workspace-standard",
+  "license": "MIT",
+  "keywords": [
+    "agents-md",
+    "workspace-standard",
+    "skills",
+    "hooks",
+    "wiki",
+    "safety-guards"
+  ]
+}

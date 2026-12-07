@@ -1,0 +1,30 @@
+{
+  "name": "agent-workspace-standard",
+  "version": "1.0.0",
+  "description": "Vendor-neutral standard for AI agent workspaces (skills, read-only subagents, Python safety hooks, and storage checks).",
+  "license": "MIT",
+  "homepage": "https://github.com/photomakes/agent-workspace-standard",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/photomakes/agent-workspace-standard.git"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "hooks/",
+    "skills/",
+    "agents/",
+    "scripts/",
+    "standard/",
+    "templates/",
+    "adapters/",
+    "PLUGIN.md",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 ---
-name: blind-reader
+name: ws-blind-reader
 description: Строго изолированный read-only читатель без контекста автора и без наследования AGENTS.md/навыков. Вызывать для слепой проверки правок в AGENTS.md, SKILL.md, ТЗ, офертах и любых текстах наружу.
 inheritCustomizations: false
 inheritMcp: false

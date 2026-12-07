@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""Validator for the multi-harness Agent Workspace Standard plugin.
+
+Checks Antigravity (plugin.json + hooks.json), Claude Code (.claude-plugin/plugin.json + hooks/hooks.json),
+and DeepSeek Harness (package.json + cordis.patch.yml), plus ws-* isolation, CHANGELOG.md, and local links.
+
+Usage:
+  python3 scripts/storage/validate-plugin.py --selftest
+  python3 scripts/storage/validate-plugin.py [--root /path/to/repo]
+Проверка: python3 scripts/storage/validate-plugin.py --selftest
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+ANTIGRAVITY_ALLOWED_FIELDS = {
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "logo",
+    "suggestedPrompts",
+    "author",
+    "homepage",
+    "repository",
+    "disabled",
+}
+SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
+AG_SCRIPT_RE = re.compile(r"(?:^|[\s\"'])\./(scripts/hooks/[A-Za-z0-9_.-]+\.py)(?:[\s\"']|$)")
+CC_SCRIPT_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/(scripts/hooks/[A-Za-z0-9_.-]+\.py)")
+MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+
+
+def configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _write_utf8(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _read_utf8(path: Path, errors: list[str]) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        errors.append(f"Ошибка чтения UTF-8 файла {path.as_posix()}: {exc}")
+        return None
+
+
+def load_json(path: Path, errors: list[str]) -> dict[str, Any] | None:
+    if not path.is_file():
+        errors.append(f"Отсутствует файл: {path.as_posix()}")
+        return None
+    raw = _read_utf8(path, errors)
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        errors.append(f"Ошибка JSON в {path.as_posix()}: {exc}")
+        return None
+    if not isinstance(data, dict):
+        errors.append(f"Корень JSON должен быть объектом: {path.as_posix()}")
+        return None
+    return data
+
+
+def _strip_yaml_scalar(val: str) -> str:
+    s = val.strip()
+    if not s:
+        return ""
+    if s[0] in ('"', "'") and len(s) >= 2 and s[-1] == s[0]:
+        return s[1:-1].strip()
+    # Strip trailing inline YAML comment for unquoted scalars
+    if " #" in s:
+        s = s.split(" #", 1)[0].strip()
+    return s
+
+
+def parse_frontmatter(text: str) -> dict[str, str]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    end_idx = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return {}
+    meta: dict[str, str] = {}
+    i = 1
+    while i < end_idx:
+        line = lines[i]
+        if ":" in line and not line.startswith((" ", "\t", "-", "#")):
+            k, v = line.split(":", 1)
+            key = k.strip()
+            val = v.strip()
+            if val in ("|", ">", "|-", ">-"):
+                block: list[str] = []
+                i += 1
+                while i < end_idx and (lines[i].startswith((" ", "\t")) or not lines[i].strip()):
+                    block.append(lines[i].strip())
+                    i += 1
+                meta[key] = " ".join(x for x in block if x).strip()
+                continue
+            meta[key] = _strip_yaml_scalar(val)
+        i += 1
+    return meta
+
+
+def strip_code_and_fences(text: str) -> str:
+    out: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(INLINE_CODE_RE.sub("", line))
+    return "\n".join(out)
+
+
+def _check_hook_handler(
+    h: Any,
+    pattern: re.Pattern[str],
+    expected_prefix: str,
+    context: str,
+    root: Path,
+    scripts_out: set[str],
+    errors: list[str],
+) -> None:
+    if not isinstance(h, dict):
+        errors.append(f"{context}: обработчик хука должен быть объектом")
+        return
+    cmd = h.get("command")
+    if not isinstance(cmd, str) or not cmd.strip():
+        errors.append(f"{context}: отсутствует или пустое поле 'command'")
+        return
+    matches = pattern.findall(cmd)
+    if not matches:
+        errors.append(f"{context}: команда должна ссылаться на '{expected_prefix}scripts/hooks/<name>.py' (получено: {cmd})")
+        return
+    for rel in matches:
+        scripts_out.add(rel)
+        if not (root / rel).is_file():
+            errors.append(f"{context}: скрипт не найден: {rel}")
+
+
+def validate_plugin(root: Path) -> list[str]:
+    root = root.resolve()
+    errors: list[str] = []
+
+    # 1. Three manifests
+    ag = load_json(root / "plugin.json", errors)
+    cc = load_json(root / ".claude-plugin" / "plugin.json", errors)
+    pkg = load_json(root / "package.json", errors)
+
+    names: set[str] = set()
+    versions: set[str] = set()
+
+    if ag is not None:
+        unknown = set(ag.keys()) - ANTIGRAVITY_ALLOWED_FIELDS
+        if unknown:
+            errors.append(f"plugin.json: неизвестные top-level поля для Antigravity: {sorted(unknown)}")
+        for req in ("name", "version", "description"):
+            if not isinstance(ag.get(req), str) or not ag[req].strip():
+                errors.append(f"plugin.json: отсутствует обязательное поле '{req}'")
+        if isinstance(ag.get("name"), str) and ag["name"].strip():
+            names.add(ag["name"])
+        if isinstance(ag.get("version"), str) and ag["version"].strip():
+            versions.add(ag["version"])
+
+    if cc is not None:
+        for req in ("name", "version", "description"):
+            if not isinstance(cc.get(req), str) or not cc[req].strip():
+                errors.append(f".claude-plugin/plugin.json: отсутствует обязательное поле '{req}'")
+        if isinstance(cc.get("name"), str) and cc["name"].strip():
+            names.add(cc["name"])
+        if isinstance(cc.get("version"), str) and cc["version"].strip():
+            versions.add(cc["version"])
+
+    if pkg is not None:
+        for req in ("name", "version"):
+            if not isinstance(pkg.get(req), str) or not pkg[req].strip():
+                errors.append(f"package.json: отсутствует обязательное поле '{req}'")
+        if isinstance(pkg.get("name"), str) and pkg["name"].strip():
+            names.add(pkg["name"])
+        if isinstance(pkg.get("version"), str) and pkg["version"].strip():
+            versions.add(pkg["version"])
+        dsh_obj = pkg.get("dsh")
+        bundle_obj = dsh_obj.get("bundle") if isinstance(dsh_obj, dict) else None
+        patch_rel = bundle_obj.get("patch") if isinstance(bundle_obj, dict) else None
+        if not isinstance(patch_rel, str) or not patch_rel.strip():
+            errors.append("package.json: отсутствует корректный dsh.bundle.patch")
+        else:
+            patch_path = (root / patch_rel).resolve()
+            if not patch_path.is_file():
+                errors.append(f"package.json: файл dsh.bundle.patch не найден: {patch_rel}")
+            else:
+                patch_text = _read_utf8(patch_path, errors)
+                if patch_text is not None:
+                    cfg_val: str | None = None
+                    for raw_line in patch_text.splitlines():
+                        stripped = raw_line.strip()
+                        if not stripped or stripped.startswith("#"):
+                            continue
+                        m = re.match(r"^configPath:\s*(.+)$", stripped)
+                        if m:
+                            cfg_val = _strip_yaml_scalar(m.group(1))
+                            break
+                    if not cfg_val:
+                        errors.append(f"{patch_rel}: не найден configPath для моста хуков")
+                    else:
+                        cfg_target = (patch_path.parent / cfg_val).resolve()
+                        if not cfg_target.is_file():
+                            errors.append(f"{patch_rel}: configPath указывает на несуществующий файл: {cfg_val}")
+
+    if len(names) > 1:
+        errors.append(f"Рассинхрон 'name' между манифестами: {sorted(names)}")
+    if len(versions) > 1:
+        errors.append(f"Рассинхрон 'version' между манифестами: {sorted(versions)}")
+
+    changelog_path = root / "CHANGELOG.md"
+    changelog_text: str | None = None
+    if not changelog_path.is_file():
+        errors.append("Отсутствует CHANGELOG.md")
+    else:
+        changelog_text = _read_utf8(changelog_path, errors)
+
+    for v in sorted(versions):
+        if not SEMVER_RE.match(v):
+            errors.append(f"Версия не соответствует SemVer: {v}")
+        elif changelog_text is not None and f"## [{v}]" not in changelog_text:
+            errors.append(f"В CHANGELOG.md нет записи для текущей версии '## [{v}]'")
+
+    # 2. Hooks (Antigravity root hooks.json vs Claude Code/dsh hooks/hooks.json)
+    ag_hooks = load_json(root / "hooks.json", errors)
+    cc_hooks = load_json(root / "hooks" / "hooks.json", errors)
+
+    ag_scripts: set[str] = set()
+    if ag_hooks is not None:
+        for hook_name, spec in ag_hooks.items():
+            if not hook_name.startswith("ws-"):
+                errors.append(f"hooks.json: имя хука должно начинаться с 'ws-': {hook_name}")
+            if not isinstance(spec, dict):
+                errors.append(f"hooks.json: значение для '{hook_name}' должно быть объектом")
+                continue
+            for ev in ("PreToolUse", "PostToolUse"):
+                groups = spec.get(ev)
+                if groups is None:
+                    continue
+                if not isinstance(groups, list):
+                    errors.append(f"hooks.json ({hook_name}.{ev}): ожидался список групп")
+                    continue
+                for grp in groups:
+                    if not isinstance(grp, dict) or not isinstance(grp.get("hooks"), list):
+                        errors.append(f"hooks.json ({hook_name}.{ev}): группа должна быть объектом со списком 'hooks'")
+                        continue
+                    for h in grp["hooks"]:
+                        _check_hook_handler(h, AG_SCRIPT_RE, "./", f"hooks.json ({hook_name}.{ev})", root, ag_scripts, errors)
+            for ev in ("SessionStart", "PreInvocation", "PostInvocation", "Stop"):
+                handlers = spec.get(ev)
+                if handlers is None:
+                    continue
+                if not isinstance(handlers, list):
+                    errors.append(f"hooks.json ({hook_name}.{ev}): ожидался плоский список обработчиков")
+                    continue
+                for h in handlers:
+                    if isinstance(h, dict) and "hooks" in h:
+                        errors.append(f"hooks.json ({hook_name}.{ev}): Antigravity ожидает плоский список обработчиков без 'hooks'-обёртки")
+                        continue
+                    _check_hook_handler(h, AG_SCRIPT_RE, "./", f"hooks.json ({hook_name}.{ev})", root, ag_scripts, errors)
+
+    cc_scripts: set[str] = set()
+    if cc_hooks is not None:
+        hooks_map = cc_hooks.get("hooks")
+        if not isinstance(hooks_map, dict):
+            errors.append("hooks/hooks.json: отсутствует объект 'hooks'")
+        else:
+            for ev, groups in hooks_map.items():
+                if not isinstance(groups, list):
+                    errors.append(f"hooks/hooks.json: '{ev}' должен быть списком")
+                    continue
+                for grp in groups:
+                    if not isinstance(grp, dict) or not isinstance(grp.get("hooks"), list):
+                        errors.append(f"hooks/hooks.json ({ev}): элемент должен быть объектом со списком 'hooks'")
+                        continue
+                    for h in grp["hooks"]:
+                        _check_hook_handler(
+                            h,
+                            CC_SCRIPT_RE,
+                            "${CLAUDE_PLUGIN_ROOT}/",
+                            f"hooks/hooks.json ({ev})",
+                            root,
+                            cc_scripts,
+                            errors,
+                        )
+
+    if ag_hooks is not None and cc_hooks is not None and ag_scripts != cc_scripts:
+        errors.append(
+            f"Набор скриптов в hooks.json и hooks/hooks.json расходится: "
+            f"только в AG={sorted(ag_scripts - cc_scripts)}, только в CC={sorted(cc_scripts - ag_scripts)}"
+        )
+
+    # 3. Skills, agents, ownership boundary, no legacy duplicates
+    if (root / "rules" / "AGENTS.md").exists():
+        errors.append("Граница владения нарушена: плагин не должен содержать rules/AGENTS.md")
+    if (root / "templates" / "skills").exists():
+        errors.append("Найден старый дубль templates/skills/ — навыки должны жить только в skills/")
+    for legacy in ("reviewer-subagent.md", "blind-reader-subagent.md", "extractor-subagent.md"):
+        if (root / "templates" / legacy).exists():
+            errors.append(f"Найден старый дубль templates/{legacy} — субагенты должны жить только в agents/")
+
+    skills_dir = root / "skills"
+    if not skills_dir.is_dir():
+        errors.append("Отсутствует папка skills/")
+    else:
+        skill_dirs = [p for p in skills_dir.iterdir() if p.is_dir()]
+        if not skill_dirs:
+            errors.append("Папка skills/ пуста")
+        for sdir in sorted(skill_dirs):
+            if not sdir.name.startswith("ws-"):
+                errors.append(f"Навык без префикса изоляции 'ws-': {sdir.name}")
+            sfile = sdir / "SKILL.md"
+            if not sfile.is_file():
+                errors.append(f"Отсутствует SKILL.md в skills/{sdir.name}/")
+                continue
+            txt = _read_utf8(sfile, errors)
+            if txt is None:
+                continue
+            if len(txt.splitlines()) > 500:
+                errors.append(f"skills/{sdir.name}/SKILL.md превышает лимит 500 строк")
+            fm = parse_frontmatter(txt)
+            if fm.get("name") != sdir.name:
+                errors.append(f"skills/{sdir.name}/SKILL.md: frontmatter name='{fm.get('name')}' != '{sdir.name}'")
+            if not fm.get("description"):
+                errors.append(f"skills/{sdir.name}/SKILL.md: пустой description")
+
+    agents_dir = root / "agents"
+    if not agents_dir.is_dir():
+        errors.append("Отсутствует папка agents/")
+    else:
+        agent_files = sorted(agents_dir.glob("*.md"))
+        if not agent_files:
+            errors.append("Папка agents/ пуста")
+        for afile in agent_files:
+            if not afile.stem.startswith("ws-"):
+                errors.append(f"Субагент без префикса изоляции 'ws-': {afile.name}")
+            txt = _read_utf8(afile, errors)
+            if txt is None:
+                continue
+            fm = parse_frontmatter(txt)
+            if fm.get("name") != afile.stem:
+                errors.append(f"agents/{afile.name}: frontmatter name='{fm.get('name')}' != '{afile.stem}'")
+            if not fm.get("description"):
+                errors.append(f"agents/{afile.name}: пустой description")
+            if fm.get("inheritCustomizations") != "false" or fm.get("inheritMcp") != "false":
+                errors.append(f"agents/{afile.name}: чистый субагент должен иметь inheritCustomizations: false и inheritMcp: false")
+
+    # 4. Relative markdown links check
+    md_files: list[Path] = []
+    for rel in ("README.md", "PLUGIN.md", "CHANGELOG.md"):
+        p = root / rel
+        if p.is_file():
+            md_files.append(p)
+    for sub in ("standard", "adapters", "scripts", "examples", "skills", "agents"):
+        s = root / sub
+        if s.is_dir():
+            md_files.extend(sorted(s.rglob("*.md")))
+
+    for mdf in md_files:
+        raw_md = _read_utf8(mdf, errors)
+        if raw_md is None:
+            continue
+        clean = strip_code_and_fences(raw_md)
+        for target in MD_LINK_RE.findall(clean):
+            target = target.strip()
+            if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            # Strip optional Markdown title: [text](path "title")
+            path_part = target.split()[0].split("#", 1)[0].split("?", 1)[0].strip()
+            if not path_part:
+                continue
+            if "\\" in path_part:
+                errors.append(f"Обратный слеш в ссылке {mdf.relative_to(root).as_posix()}: {target}")
+                continue
+            decoded = unquote(path_part)
+            resolved = (mdf.parent / decoded).resolve()
+            if not resolved.is_relative_to(root):
+                errors.append(f"Ссылка выходит за пределы репозитория в {mdf.relative_to(root).as_posix()}: {target}")
+                continue
+            if not resolved.exists():
+                errors.append(f"Битая ссылка в {mdf.relative_to(root).as_posix()}: {target}")
+
+    return errors
+
+
+def _make_valid_sandbox(root: Path) -> None:
+    _write_utf8(root / "scripts" / "hooks" / "demo_guard.py", "# demo\n")
+    _write_utf8(root / "scripts" / "hooks" / "start_hook.py", "# start\n")
+    _write_utf8(
+        root / "plugin.json",
+        json.dumps({"name": "demo-plugin", "version": "1.0.0", "description": "Demo"}),
+    )
+    _write_utf8(
+        root / ".claude-plugin" / "plugin.json",
+        json.dumps({"name": "demo-plugin", "version": "1.0.0", "description": "Demo"}),
+    )
+    _write_utf8(
+        root / "package.json",
+        json.dumps({"name": "demo-plugin", "version": "1.0.0", "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}),
+    )
+    _write_utf8(
+        root / "cordis.patch.yml",
+        "# comment\n- insert:\n  - id: ws-hooks\n    config:\n      configPath: ./hooks/hooks.json\n",
+    )
+    _write_utf8(
+        root / "hooks.json",
+        json.dumps(
+            {
+                "ws-demo": {
+                    "PreToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": "python3 ./scripts/hooks/demo_guard.py"}]}]
+                },
+                "ws-start": {
+                    "SessionStart": [{"type": "command", "command": "python3 ./scripts/hooks/start_hook.py"}]
+                },
+            }
+        ),
+    )
+    _write_utf8(
+        root / "hooks" / "hooks.json",
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/demo_guard.py"'}]}],
+                    "SessionStart": [{"hooks": [{"type": "command", "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/start_hook.py"'}]}],
+                }
+            }
+        ),
+    )
+    _write_utf8(
+        root / "skills" / "ws-demo" / "SKILL.md",
+        "---\nname: ws-demo\ndescription: Demo skill\n---\n# Demo\n",
+    )
+    _write_utf8(
+        root / "agents" / "ws-reviewer.md",
+        "---\nname: ws-reviewer\ndescription: Demo\ninheritCustomizations: false\ninheritMcp: false\n---\nBody\n",
+    )
+    _write_utf8(root / "CHANGELOG.md", "# Changelog\n\n## [1.0.0]\n- Init\n")
+    _write_utf8(root / "README.md", "# Demo\nSee [CHANGELOG](CHANGELOG.md) and `[ignored](no-such.md)`.\n")
+
+
+def selftest() -> int:
+    with tempfile.TemporaryDirectory(prefix="validate-plugin-selftest-") as tmp:
+        base = Path(tmp)
+
+        # Case 1: valid sandbox
+        ok_dir = base / "ok"
+        _make_valid_sandbox(ok_dir)
+        errs = validate_plugin(ok_dir)
+        assert not errs, f"Expected 0 errors on valid sandbox, got: {errs}"
+
+        # Case 2: version mismatch + unknown field in plugin.json
+        bad_ver = base / "bad_ver"
+        _make_valid_sandbox(bad_ver)
+        _write_utf8(
+            bad_ver / "plugin.json",
+            json.dumps({"name": "demo-plugin", "version": "2.0.0", "description": "Demo", "bogus": 1}),
+        )
+        errs = validate_plugin(bad_ver)
+        assert any("неизвестные top-level поля" in e for e in errs), errs
+        assert any("Рассинхрон 'version'" in e for e in errs), errs
+
+        # Case 3: missing hook script + wrong SessionStart wrapper + hook mismatch
+        bad_hook = base / "bad_hook"
+        _make_valid_sandbox(bad_hook)
+        (bad_hook / "scripts" / "hooks" / "demo_guard.py").unlink()
+        _write_utf8(
+            bad_hook / "hooks.json",
+            json.dumps(
+                {
+                    "ws-start": {
+                        "SessionStart": [{"hooks": [{"type": "command", "command": "python3 ./scripts/hooks/start_hook.py"}]}]
+                    }
+                }
+            ),
+        )
+        errs = validate_plugin(bad_hook)
+        assert any("плоский список обработчиков" in e for e in errs), errs
+        assert any("Набор скриптов" in e for e in errs), errs
+        assert any("скрипт не найден" in e for e in errs), errs
+
+        # Case 4: skill without ws- prefix + ownership violation + broken link + bad dsh type
+        bad_iso = base / "bad_iso"
+        _make_valid_sandbox(bad_iso)
+        _write_utf8(bad_iso / "skills" / "plain" / "SKILL.md", "---\nname: plain\ndescription: No prefix\n---\n")
+        _write_utf8(bad_iso / "rules" / "AGENTS.md", "# Bad\n")
+        _write_utf8(bad_iso / "README.md", "# Broken\nSee [missing](does-not-exist.md).\n")
+        _write_utf8(bad_iso / "package.json", json.dumps({"name": "demo-plugin", "version": "1.0.0", "dsh": "invalid"}))
+        errs = validate_plugin(bad_iso)
+        assert any("без префикса изоляции" in e for e in errs), errs
+        assert any("Граница владения нарушена" in e for e in errs), errs
+        assert any("Битая ссылка" in e for e in errs), errs
+        assert any("dsh.bundle.patch" in e for e in errs), errs
+
+    print("validate-plugin.py --selftest: PASS (valid + 3 multi-fault negative suites verified)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_stdio()
+    parser = argparse.ArgumentParser(description="Validate multi-harness Agent Workspace Standard plugin.")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2], help="Path to repository root.")
+    parser.add_argument("--selftest", action="store_true", help="Run built-in self-test.")
+    args = parser.parse_args(argv)
+
+    if args.selftest:
+        return selftest()
+
+    errors = validate_plugin(args.root)
+    if errors:
+        print(f"validate-plugin.py: FAIL ({len(errors)} issue(s)):")
+        for err in errors:
+            print(f"  - {err}")
+        return 1
+    print(f"validate-plugin.py: PASS ({args.root.resolve()})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

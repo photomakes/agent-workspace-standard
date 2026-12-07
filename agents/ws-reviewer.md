@@ -1,5 +1,5 @@
 ---
-name: code-reviewer
+name: ws-reviewer
 description: Независимый read-only ревьюер исполняемого кода по git diff (без права записи и без наследования правил/оправданий автора).
 inheritCustomizations: false
 inheritMcp: false

@@ -30,7 +30,7 @@
   python3 scripts/storage/wiki-toc.py --wiki /path/to/_llm-wiki --write
   ```
 
-- **`init-project.py`** — автосоздание каркаса нового проекта по стандарту (`AGENTS.md`, `.gitattributes`, `.gitignore`, `_wiki/` с автоиндексом, `git init -b main` и опционально bare-зеркало).
+- **`init-project.py`** — автосоздание каркаса нового проекта по стандарту (`AGENTS.md`, `.gitattributes`, `.gitignore`, `_wiki/` с автоиндексом, локальный `git init -b main` без GitHub и опционально локальное bare-зеркало на втором диске через `--mirror`).
   ```bash
   python3 scripts/storage/init-project.py --selftest
   python3 scripts/storage/init-project.py /path/to/new-project [--mirror /path/to/mirrors] [--antigravity]
@@ -57,6 +57,12 @@
 
   # Поиск дублей и кандидатов в глобальные правила
   python3 scripts/storage/find-promoted-duplicates.py --root /path/to/workspace --global-agents ~/.gemini/config/AGENTS.md
+  ```
+
+- **`validate-plugin.py`** — проверяет целостность плагина (все 3 манифеста, совпадение `name`/`version`, пути хуков в `hooks.json` и `hooks/hooks.json`, frontmatter и префиксы `ws-` у навыков и субагентов, отсутствие битых ссылок на перенесённые шаблоны).
+  ```bash
+  python3 scripts/storage/validate-plugin.py --selftest
+  python3 scripts/storage/validate-plugin.py
   ```
 
 ---

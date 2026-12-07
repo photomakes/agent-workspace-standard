@@ -1,5 +1,5 @@
 ---
-name: extractor
+name: ws-extractor
 description: Чистый лёгкий read-only субагент без наследования правил и MCP для чтения больших объёмов сырья, выжимок, таблиц и массовых сверок по чёткой инструкции.
 inheritCustomizations: false
 inheritMcp: false

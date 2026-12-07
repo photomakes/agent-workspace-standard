@@ -1,0 +1,7 @@
+# DeepSeek Harness (dsh) bundle patch — mounts Claude Code compatible command hooks
+# All scripts in scripts/hooks/ auto-detect the exitcode protocol (exit 2 + stderr).
+- insert:
+    - id: ws-hooks
+      name: '@deepseek-ai/dsh-hooks-claude-code'
+      config:
+        configPath: ./hooks/hooks.json

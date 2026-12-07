@@ -1,0 +1,87 @@
+{
+  "ws-secret-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|view_file|invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hooks/secret_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "ws-git-push-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hooks/git_push_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "ws-git-add-all-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hooks/git_add_all_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "ws-irreversible-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hooks/irreversible_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "ws-kill-by-name-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/hooks/kill_by_name_guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "ws-wake-after-reminder": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/hooks/wake_after_reminder.py",
+        "timeout": 15
+      }
+    ]
+  }
+}

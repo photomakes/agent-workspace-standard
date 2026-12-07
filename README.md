@@ -30,15 +30,17 @@
 
 ---
 
-## Быстрый старт: лестница внедрения (3 ступени)
+## Быстрый старт: два пути внедрения
 
-Не нужно внедрять всё сразу. Начните с Уровня 1 и добирайте слои по мере роста проектов.
+- **Путь 1 — Поставить как готовый плагин** (**Antigravity**, **Claude Code**, **DeepSeek Harness `dsh`**): вы сразу получаете 6 навыков (`ws-*`), 3 чистых read-only субагента (`ws-*`) и 6 хуков-сторожей. Плагин никогда не трогает ваши `AGENTS.md` и `_wiki/`. Инструкция по установке и безопасному обновлению — в [PLUGIN.md](PLUGIN.md).
+- **Путь 2 — Внедрить без плагина (вручную или через агента, любой харнесс):** начните с Уровня 1 ниже и добирайте слои по мере роста проектов.
 
 ### Уровень 1 — Старт за 15 минут (0 скриптов, любой харнесс)
 1. Скопируйте [templates/AGENTS.project.md](templates/AGENTS.project.md) в корень проекта как `AGENTS.md` (держите его ≤ 150 строк).
 2. Если ваш харнесс ищет другой файл (например, Claude Code ждёт `CLAUDE.md`) — подключите тонкий указатель по таблице в [adapters/harnesses-and-os.md](adapters/harnesses-and-os.md).
 3. Создайте папку `_wiki/`, скопируйте туда [templates/_wiki/threads-open.md](templates/_wiki/threads-open.md) (активные задачи, не больше 5–10 пунктов) и создайте пустую папку `_wiki/decisions/` для важных решений.
 4. Положите рабочие черновики и одноразовые скрипты агента в `_ai/` (а внешнюю документацию для людей — в `docs/`, когда появится внешний читатель).
+5. **Не хотите использовать GitHub?** Git работает полностью локально без аккаунтов и интернета (`git init`) — он нужен для истории и отката правок агента. Локальное bare-зеркало (`python3 scripts/storage/init-project.py /path/to/project --mirror /path/to/mirrors`) можно завести на втором диске/флешке или в отдельной папке на том же диске (вне папки проекта) — подробнее в [03-project-layout-and-tasks.md](standard/03-project-layout-and-tasks.md#6-локальный-git-без-github-и-локальное-bare-зеркало).
 
 После этих 4 шагов в проекте появится минимальный каркас:
 ```text
@@ -58,8 +60,8 @@
 
 ### Уровень 3 — Автоматизация и защита (полный набор)
 1. Подключите порогомер [scripts/storage/check-storage.py](scripts/storage/check-storage.py), сборщик оглавлений [scripts/storage/wiki-toc.py](scripts/storage/wiki-toc.py) и детектор дублей [scripts/storage/find-promoted-duplicates.py](scripts/storage/find-promoted-duplicates.py).
-2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет `git push` без подтверждения, запрет `git add -A` в общих репо, тормоз необратимых команд, запрет убийства процессов по имени, будильник `wake_after`).
-3. Заведите профили чистых read-only субагентов ([reviewer-subagent.md](templates/reviewer-subagent.md), [blind-reader-subagent.md](templates/blind-reader-subagent.md), [extractor-subagent.md](templates/extractor-subagent.md)) и 6 базовых навыков из [templates/skills/](templates/skills/).
+2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет `git push` без подтверждения, запрет `git add -A` в общих репо, тормоз необратимых команд, запрет убийства процессов по имени, будильник `wake_after`) — вручную или через [PLUGIN.md](PLUGIN.md).
+3. Подключите профили чистых read-only субагентов ([ws-reviewer.md](agents/ws-reviewer.md), [ws-blind-reader.md](agents/ws-blind-reader.md), [ws-extractor.md](agents/ws-extractor.md)) и 6 базовых навыков из [skills/](skills/).
 4. Если у вас **5+ проектов** — посмотрите опциональный режим «Штаб» в [examples/portfolio-hub.md](examples/portfolio-hub.md).
 
 ---
@@ -77,15 +79,18 @@
 | 05 | [05-hooks-and-checks.md](standard/05-hooks-and-checks.md) | Контракт хуков-сторожей, принцип «прибор с самотестом», порогомер и проверка целостности |
 | 06 | [06-sessions-subagents-and-lint.md](standard/06-sessions-subagents-and-lint.md) | Чистые и наследующие субагенты, ревью кода, 5-шаговый ритуал закрытия сессии, двухуровневый линт |
 
-### Адаптеры, примеры, шаблоны и скрипты
+### Плагин, адаптеры, примеры, шаблоны и скрипты
 
 | Папка / файл | Назначение |
 |---|---|
+| [PLUGIN.md](PLUGIN.md) · [CHANGELOG.md](CHANGELOG.md) | Установка репозитория как готового плагина (**Antigravity**, **Claude Code**, **DeepSeek Harness `dsh`**), граница владения, безопасные и выборочные обновления (SemVer) |
+| [skills/](skills/) | 6 базовых навыков стандарта с префиксом `ws-` (`ws-agents-md-diet`, `ws-instrument-selftest`, `ws-negation-control`, `ws-rule-writing`, `ws-session-closing`, `ws-storage-lint`) |
+| [agents/](agents/) | 3 чистых read-only субагента с префиксом `ws-` (`ws-reviewer`, `ws-blind-reader`, `ws-extractor`) |
 | [adapters/harnesses-and-os.md](adapters/harnesses-and-os.md) | Сводная матрица подключения для **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **DeepSeek Harness (`dsh`)** и ОС (**Windows**, **macOS/Linux**) |
 | [examples/portfolio-hub.md](examples/portfolio-hub.md) | Опциональное расширение для портфеля из 5+ проектов: центральный «штаб», общие `tools/`, реестр поручений `threads-delegated.md` |
 | [examples/solo-founder-profile.md](examples/solo-founder-profile.md) | Пример настройки под соло-основателя (делегирование профессиональных вопросов ролям-субагентам) |
-| [templates/](templates/) | Готовые Markdown-болванки: глобальный и проектный `AGENTS.md`, `_wiki/`, `SKILL.md`, `reasons.md`, 3 профиля субагентов (`reviewer`, `blind-reader`, `extractor`) и 6 готовых навыков в `templates/skills/` |
-| [scripts/](scripts/README.md) | Кроссплатформенные Python-скрипты с самотестами: `check-storage.py`, `wiki-toc.py`, `find-promoted-duplicates.py` и 6 универсальных хуков с `*.test.py` |
+| [templates/](templates/) | Готовые Markdown-болванки для копирования в проект: глобальный и проектный `AGENTS.md`, `_wiki/`, `SKILL.md`, `reasons.md` |
+| [scripts/](scripts/README.md) | Кроссплатформенные Python-скрипты с самотестами (`check-storage.py`, `wiki-toc.py`, `init-project.py`, `threads-tool.py`, `move-history.py`, `find-promoted-duplicates.py`, `validate-plugin.py`) и 6 универсальных хуков с `*.test.py` |
 
 ---
 

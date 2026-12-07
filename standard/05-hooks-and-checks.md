@@ -37,7 +37,7 @@
 
 ## 4. Скрипты контроля хранилищ (`scripts/storage/`)
 
-Шесть базовых Python-скриптов (все с `--selftest` и без привязки к ОС/путям):
+Семь базовых Python-скриптов (все с `--selftest` и без привязки к ОС/путям):
 
 1. **[check-storage.py](../scripts/storage/check-storage.py)** — проверяет один проект или целую папку проектов по порогам ярусов A–D:
    - длина `AGENTS.md` (предупреждение > 150 строк, жёсткий порог > 200 строк);
@@ -52,3 +52,4 @@
 4. **[threads-tool.py](../scripts/storage/threads-tool.py)** — переносит задачи `## §N` из `threads-open.md` в `history/threads-closed-YYYY-MM.md` (`--close`) или `threads-parked.md` (`--park`), а также вычисляет следующий `--next-id`.
 5. **[move-history.py](../scripts/storage/move-history.py)** — безопасно выносит встроенные разделы `## История` из живых `.md`-страниц в `_wiki/history/<имя>.md`.
 6. **[find-promoted-duplicates.py](../scripts/storage/find-promoted-duplicates.py)** — ищет дубли между `_wiki/` проектов и общей базой `_llm-wiki/` (или глобальным `AGENTS.md`), а также правила, повторившиеся в 3+ проектах (кандидаты в глобальные).
+7. **[validate-plugin.py](../scripts/storage/validate-plugin.py)** — проверяет целостность мультихарнесс-плагина: 3 манифеста (`plugin.json`, `.claude-plugin/plugin.json`, `package.json` + `cordis.patch.yml`), совпадение версий, пути хуков, префиксы `ws-` и отсутствие битых ссылок.
