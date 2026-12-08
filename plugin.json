@@ -10,6 +10,7 @@
   "homepage": "https://github.com/photomakes/agent-workspace-standard",
   "repository": "https://github.com/photomakes/agent-workspace-standard",
   "suggestedPrompts": [
+    "Подключи этот проект по ws-adopt (сначала диагностика и план)",
     "Проверь проект по стандарту с помощью ws-storage-lint",
     "Проведи ритуал закрытия сессии по ws-session-closing",
     "Проверь AGENTS.md на перегрузку с помощью ws-agents-md-diet"
