@@ -3,10 +3,10 @@
 
 Usage:
   python3 init-project.py --selftest
-  python3 init-project.py /path/to/new-project [--name my-app] [--mirror /path/to/mirrors] [--antigravity] [--no-git]
+  python3 init-project.py /path/to/new-project [--name my-app] [--mirror /path/to/mirrors] [--antigravity] [--minimal] [--no-git]
 Проверка: python3 scripts/storage/init-project.py --selftest
 """
-# sync-version: 2
+# sync-version: 3
 from __future__ import annotations
 
 import argparse
@@ -51,6 +51,7 @@ def init_project(
     name: str | None = None,
     mirror_root: Path | None = None,
     with_antigravity: bool = False,
+    minimal: bool = False,
     init_git: bool = True,
     today: str | None = None,
 ) -> list[str]:
@@ -61,7 +62,20 @@ def init_project(
 
     project_dir.mkdir(parents=True, exist_ok=True)
 
-    agents_md = f"""# Правила проекта `{proj_name}`
+    if minimal:
+        agents_md = f"""# Правила проекта `{proj_name}`
+
+## 1. Стадия и суть проекта
+
+`{proj_name}` — описание проекта (заполнить в 2–3 строки).
+
+## 2. Специфика и отклонения от глобального стандарта
+
+- Общая раскладка (`_wiki/`, `_ai/`, `docs/`) и ритуалы — в глобальном `AGENTS.md`.
+- Секреты этого проекта — в `.env` (вне git) или переменных окружения ОС; имена ключей — в `.env.example`.
+"""
+    else:
+        agents_md = f"""# Правила проекта `{proj_name}`
 
 ## 1. Стадия и суть проекта
 
@@ -71,33 +85,17 @@ def init_project(
 
 | Появилось | Куда |
 |---|---|
-| Знание о проекте: разбор, замер, сравнение | `_wiki/research/` |
-| Решение владельца (с цитатой и датой) | `_wiki/decisions/` |
-| Хроника крупной сессии | `_wiki/sessions/session-YYYY-MM-DD-<тема>.md` |
 | Активная задача / отложенная до даты | `_wiki/threads-open.md` / `_wiki/threads-parked.md` |
-| Поведенческое правило проекта / подпапки | Корневой `AGENTS.md` · для подпапки — `<подпапка>/AGENTS.md` |
-| Скрипт ассистента, нужный > 1 раза | `_ai/scripts/<назначение>/` + README |
-| Одноразовая работа, задание, отчёт | `_ai/tasks/YYYY-MM-DD-<тема>/` |
-| Секрет (токен, пароль, ключ API) | Переменная окружения ОС или `.secrets/` (вне git) |
-| Документ для внешнего читателя (по событию) | `docs/` |
+| Решение / исследование | `_wiki/decisions/` / `_wiki/research/` |
+| Хроника, старые версии, исходники | `_wiki/history/` |
+| Временный скрипт / одноразовая задача | `_ai/scripts/` / `_ai/tasks/` |
+| Секрет (токен, пароль, ключ API) | Переменная окружения ОС или `.env` вне git (+ `.env.example` с именами) |
+| Документ для внешнего читателя | `docs/` |
 
-## 3. Можно без спроса / только со спросом
+## 3. Специфика, границы и отклонения
 
-- **Можно без спроса:** читать файлы проекта, обновлять `_wiki/`, запускать тесты и проверки, делать локальные поимённые коммиты.
+- **Можно без спроса:** читать файлы, обновлять `_wiki/`, запускать тесты, делать локальные поимённые коммиты.
 - **Только со спросом:** `git push`, деплой, изменения прод-БД/домена/денег, удаление файлов.
-
-## 4. Жёсткие правила и запреты проекта
-
-- Пороги `_wiki/threads-open.md`: ≤ 25 КБ, ≤ 12 непустых строк на пункт, активных задач ⏳ > 5 / ⚠ > 10.
-- История правок живых страниц выносится в `_wiki/history/<имя>.md`, не вниз живого файла.
-
-## 5. Подконтрольные папки
-
-Нет.
-
-## 6. Отклонения от стандарта и почему
-
-Нет.
 """
 
     gitattributes = """* text=auto eol=lf
@@ -110,6 +108,7 @@ def init_project(
 .secrets/
 .env
 .env.*
+!.env.example
 
 # Временные файлы и кэши (пересобираются автоматически)
 __pycache__/
@@ -223,7 +222,13 @@ def selftest() -> int:
         (proj / "AGENTS.md").write_text("# Custom\n", encoding="utf-8", newline="\n")
         assert not init_project(proj, mirror_root=mirrors, with_antigravity=True, init_git=True)
         assert (proj / "AGENTS.md").read_text(encoding="utf-8") == "# Custom\n"
-    print("init-project.py --selftest: PASS (scaffold + idempotency + mirror verified)")
+
+        min_proj = root / "mini-app"
+        init_project(min_proj, minimal=True, init_git=False, today="2026-12-08")
+        min_lines = (min_proj / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+        assert len(min_lines) <= 15, min_lines
+        assert "!.env.example" in (min_proj / ".gitignore").read_text(encoding="utf-8")
+    print("init-project.py --selftest: PASS (scaffold + minimal + idempotency + mirror verified)")
     return 0
 
 
@@ -234,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name", help="Project name (defaults to directory name).")
     parser.add_argument("--mirror", type=Path, default=None, help="Optional root directory for bare git mirrors.")
     parser.add_argument("--antigravity", action="store_true", help="Create .agents/rules/wiki.md adapter.")
+    parser.add_argument("--minimal", action="store_true", help="Generate thin AGENTS.md (~11 lines) when global AGENTS.md holds the layout table.")
     parser.add_argument("--no-git", action="store_true", help="Skip git init.")
     parser.add_argument("--selftest", action="store_true", help="Run built-in self-test.")
     args = parser.parse_args(argv)
@@ -248,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
         name=args.name,
         mirror_root=args.mirror,
         with_antigravity=args.antigravity,
+        minimal=args.minimal,
         init_git=not args.no_git,
     )
     print(f"Initialized {args.project.resolve()}: created {len(created)} item(s)")

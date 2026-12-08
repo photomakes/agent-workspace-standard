@@ -6,7 +6,7 @@ Usage:
   python3 check-storage.py --project /path/to/project
   python3 check-storage.py --root /path/to/workspace [--global-agents /path/to/AGENTS.md]
 """
-# sync-version: 4
+# sync-version: 5
 from __future__ import annotations
 
 import argparse
@@ -51,6 +51,25 @@ HIST_HEADING_RE = re.compile(r"^##\s+История(\s|$)", re.IGNORECASE)
 TEMP_TAIL_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$)|(?:^|[-_])draft(?:[-_.]|$))", re.IGNORECASE)
 TEMP_TAIL_NO_DRAFT_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$))", re.IGNORECASE)
 LOG_ENTRY_DATE_RE = re.compile(r"^-\s+\*{0,2}(\d{4}-\d{2}-\d{2})\*{0,2}\b")
+SECRET_HIGH_CONF_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"), "API-ключ (sk-...)"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"), "GitHub PAT"),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{30,}"), "Google API-ключ"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS Access Key"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{15,}"), "Slack-токен"),
+    (re.compile(r"-----BEGIN (?:RSA |OPENSSH |EC |DSA |ENCRYPTED )?PRIVATE KEY-----"), "приватный ключ"),
+]
+SECRET_GENERIC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(
+            r"\b(?:password|passwd|api_key|secret_key|access_token)\s*[:=]\s*['\"]?([^\s'\"`<>]{12,})['\"]?",
+            re.IGNORECASE,
+        ),
+        "пароль/токен",
+    ),
+]
+PLACEHOLDER_SECRET_RE = re.compile(r"(?:example|sample|placeholder|changeme|your[_-]|xxxx|1234567890)", re.IGNORECASE)
+ENV_VAR_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{5,}$")
 
 
 def configure_stdio() -> None:
@@ -71,6 +90,40 @@ def run_git(args: list[str]) -> subprocess.CompletedProcess[str] | None:
         )
     except FileNotFoundError:
         return None
+
+
+def scan_file_for_secrets(path: Path, label: str) -> list[str]:
+    alerts: list[str] = []
+    if not path.is_file():
+        return alerts
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    in_fence = False
+    for line_no, ln in enumerate(lines, 1):
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        # High-confidence token prefixes and private keys are checked everywhere (including fenced blocks);
+        # generic `password=/api_key=` assignments are checked only outside fenced code blocks.
+        patterns = SECRET_HIGH_CONF_PATTERNS if in_fence else (SECRET_HIGH_CONF_PATTERNS + SECRET_GENERIC_PATTERNS)
+        hit_kind: str | None = None
+        for pat, kind in patterns:
+            for m in pat.finditer(ln):
+                sample = m.group(1) if m.lastindex else m.group(0)
+                if PLACEHOLDER_SECRET_RE.search(sample) or len(set(sample)) <= 2:
+                    continue
+                if kind == "пароль/токен" and (
+                    ENV_VAR_NAME_RE.match(sample) or sample.startswith("$") or "/" in sample or "\\" in sample
+                ):
+                    continue
+                hit_kind = kind
+                break
+            if hit_kind:
+                break
+        if hit_kind:
+            alerts.append(
+                f"⚠ {label}:L{line_no} — обнаружена строка, похожая на секрет ({hit_kind}); вынесите в переменную окружения ОС или .env"
+            )
+    return alerts
 
 
 def check_global_agents(global_agents: Path) -> tuple[list[str], list[str]]:
@@ -94,6 +147,7 @@ def check_global_agents(global_agents: Path) -> tuple[list[str], list[str]]:
         body_chars = len("\n".join(lines[1:]).strip())
         if body_chars > GLOBAL_SECTION_WARN_CHARS:
             warns.append(f"⏳ глобальный AGENTS.md {head}: {body_chars} знаков (цель ~800)")
+    alerts.extend(scan_file_for_secrets(global_agents, "глобальный AGENTS.md"))
     return alerts, warns
 
 
@@ -325,10 +379,12 @@ def check_wiki_integrity(project: Path, wiki_dir: Path) -> tuple[list[str], list
             if lp.resolve() not in linked_resolved:
                 rel_p = lp.relative_to(wiki_dir).as_posix()
                 alerts.append(f"⚠ {project.name}/_wiki/index.md: забыта живая страница {rel_p}")
+        alerts.extend(scan_file_for_secrets(idx, f"{project.name}/_wiki/index.md"))
 
     skip_hist = {"readme.md", "agents.md", "log.md", "threads-open.md", "threads-parked.md", "threads-delegated.md"}
     for lp in live_pages:
         rel_p = lp.relative_to(wiki_dir).as_posix()
+        alerts.extend(scan_file_for_secrets(lp, f"{project.name}/_wiki/{rel_p}"))
         raw_text = lp.read_text(encoding="utf-8", errors="replace")
         if lp.name.lower() not in skip_hist:
             for line_no, ln in _strip_fenced_only(raw_text.splitlines()):
@@ -431,8 +487,15 @@ def check_project(
             alerts.append(f"⚠ {project.name}/AGENTS.md: {nlines} строк > {PROJECT_AGENTS_HARD_LINES}")
         elif nlines > PROJECT_AGENTS_WARN_LINES:
             warns.append(f"⏳ {project.name}/AGENTS.md: {nlines} строк > {PROJECT_AGENTS_WARN_LINES}")
+        alerts.extend(scan_file_for_secrets(agents, f"{project.name}/AGENTS.md"))
     else:
         alerts.append(f"⚠ {project.name}: отсутствует AGENTS.md")
+
+    skills_dir = project / "skills"
+    if skills_dir.is_dir():
+        for sk in sorted(skills_dir.rglob("SKILL.md")):
+            rel_sk = sk.relative_to(project).as_posix()
+            alerts.extend(scan_file_for_secrets(sk, f"{project.name}/{rel_sk}"))
 
     readme = project / "README.md"
     if readme.is_file() and readme.stat().st_size > README_HARD_BYTES:
@@ -558,10 +621,24 @@ def selftest() -> int:
         pats = load_wsignore(root)
         assert is_excluded("scratch-demo", pats) and not is_excluded("demo-project", pats)
 
+        # Secret leak detection in AGENTS.md / SKILL.md (including fenced code blocks for high-conf tokens)
+        leaked_tok = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz01"
+        (proj / "skills" / "ws-leak").mkdir(parents=True)
+        (proj / "skills" / "ws-leak" / "SKILL.md").write_text(
+            f"# Leak\n\nEnv ref: api_key: OPENAI_API_KEY\n\n```bash\nexport GH={leaked_tok}\npassword=IgnoredInsideFence123\n```\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        alerts_sec, _ = check_project(proj, dt.date(2026, 1, 1))
+        joined_sec = "\n".join(alerts_sec)
+        assert "похожая на секрет (GitHub PAT)" in joined_sec, joined_sec
+        assert "похожая на секрет (пароль/токен)" not in joined_sec, joined_sec
+        assert leaked_tok not in joined_sec, "Alert must NEVER echo raw secret value"
+
         # Nonexistent path must report error
         na, _ = check_project(root / "missing-dir", dt.date(2026, 1, 1))
         assert any("не найдена" in x for x in na), na
-    print("check-storage.py --selftest: PASS (18 detectors verified)")
+    print("check-storage.py --selftest: PASS (19 detectors verified)")
     return 0
 
 

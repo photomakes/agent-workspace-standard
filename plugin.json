@@ -1,8 +1,8 @@
 {
   "name": "agent-workspace-standard",
   "displayName": "Agent Workspace Standard",
-  "version": "1.1.1",
-  "description": "Открытый стандарт организации рабочего пространства ИИ-агента: 6 базовых навыков (ws-*), 3 чистых read-only субагента и 6 кроссплатформенных хуков-сторожей. Не трогает пользовательские AGENTS.md и _wiki/.",
+  "version": "1.2.0",
+  "description": "Открытый стандарт организации рабочего пространства ИИ-агента: 7 базовых навыков (ws-*), 3 чистых read-only субагента и 6 кроссплатформенных хуков-сторожей. Не трогает пользовательские AGENTS.md и _wiki/.",
   "author": {
     "name": "Agent Workspace Standard Contributors",
     "url": "https://github.com/photomakes/agent-workspace-standard"

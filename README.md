@@ -61,7 +61,7 @@
 ### Уровень 3 — Автоматизация и защита (полный набор)
 1. Подключите порогомер [scripts/storage/check-storage.py](scripts/storage/check-storage.py), сборщик оглавлений [scripts/storage/wiki-toc.py](scripts/storage/wiki-toc.py) и детектор дублей [scripts/storage/find-promoted-duplicates.py](scripts/storage/find-promoted-duplicates.py).
 2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет `git push` без подтверждения, запрет `git add -A` в общих репо, тормоз необратимых команд, запрет убийства процессов по имени, будильник `wake_after`) — вручную или через [PLUGIN.md](PLUGIN.md) — и проверьте их на своей машине командой `python3 scripts/hooks/doctor.py`.
-3. Подключите профили чистых read-only субагентов ([ws-reviewer.md](agents/ws-reviewer.md), [ws-blind-reader.md](agents/ws-blind-reader.md), [ws-extractor.md](agents/ws-extractor.md)) и 6 базовых навыков из [skills/](skills/).
+3. Подключите профили чистых read-only субагентов ([ws-reviewer.md](agents/ws-reviewer.md), [ws-blind-reader.md](agents/ws-blind-reader.md), [ws-extractor.md](agents/ws-extractor.md)) и 7 базовых навыков из [skills/](skills/).
 4. Если у вас **5+ проектов** — посмотрите опциональный режим «Штаб» в [examples/portfolio-hub.md](examples/portfolio-hub.md).
 
 ---
@@ -84,7 +84,7 @@
 | Папка / файл | Назначение |
 |---|---|
 | [PLUGIN.md](PLUGIN.md) · [CHANGELOG.md](CHANGELOG.md) | Установка репозитория как готового плагина (**Antigravity**, **Claude Code**, **DeepSeek Harness `dsh`**), граница владения, безопасные и выборочные обновления (SemVer) |
-| [skills/](skills/) | 6 базовых навыков стандарта с префиксом `ws-` (`ws-agents-md-diet`, `ws-instrument-selftest`, `ws-negation-control`, `ws-rule-writing`, `ws-session-closing`, `ws-storage-lint`) |
+| [skills/](skills/) | 7 базовых навыков стандарта с префиксом `ws-` (`ws-adopt`, `ws-agents-md-diet`, `ws-instrument-selftest`, `ws-negation-control`, `ws-rule-writing`, `ws-session-closing`, `ws-storage-lint`) |
 | [agents/](agents/) | 3 чистых read-only субагента с префиксом `ws-` (`ws-reviewer`, `ws-blind-reader`, `ws-extractor`) |
 | [adapters/harnesses-and-os.md](adapters/harnesses-and-os.md) | Сводная матрица подключения для **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **DeepSeek Harness (`dsh`)** и ОС (**Windows**, **macOS/Linux**) |
 | [examples/portfolio-hub.md](examples/portfolio-hub.md) | Опциональное расширение для портфеля из 5+ проектов: центральный «штаб», общие `tools/`, реестр поручений `threads-delegated.md` |
