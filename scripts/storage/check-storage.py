@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
+import json
 import re
 import subprocess
 import sys
@@ -44,6 +46,7 @@ WAKE_WORD_RE = re.compile(r"wake_after\*{0,2}\s*:", re.IGNORECASE)
 WAKE_EVENT_RE = re.compile(r"Событие пробуждения(?:\s*\([^)]*\))?\*{0,2}\s*:", re.IGNORECASE)
 ROTATED_LOG_RE = re.compile(r"^log-\d{4}-\d{2}\.md$", re.IGNORECASE)
 MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+WIKILINK_RE = re.compile(r"(?<!!)\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 HIST_HEADING_RE = re.compile(r"^##\s+История(\s|$)", re.IGNORECASE)
 TEMP_TAIL_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$)|(?:^|[-_])draft(?:[-_.]|$))", re.IGNORECASE)
 TEMP_TAIL_NO_DRAFT_RE = re.compile(r"(?:session-start|\.tmp$|(?:^|[-_])tmp(?:[-_.]|$))", re.IGNORECASE)
@@ -94,11 +97,12 @@ def check_global_agents(global_agents: Path) -> tuple[list[str], list[str]]:
     return alerts, warns
 
 
-def check_repo_git(repo: Path) -> tuple[list[str], list[str]]:
+def check_repo_git(repo: Path, allow_no_git: bool = False) -> tuple[list[str], list[str]]:
     alerts: list[str] = []
     warns: list[str] = []
     if not (repo / ".git").exists():
-        alerts.append(f"⚠ {repo.name}: не git-репозиторий")
+        if not allow_no_git:
+            alerts.append(f"⚠ {repo.name}: не git-репозиторий")
         return alerts, warns
 
     st = run_git(["-C", str(repo), "status", "--short"])
@@ -271,6 +275,24 @@ def _iter_live_wiki_pages(wiki_dir: Path) -> list[Path]:
     return pages
 
 
+def _resolve_wikilink(target: str, wiki_dir: Path, live_pages: list[Path]) -> Path | None:
+    cleaned = target.strip().replace("\\", "/").lstrip("/")
+    if not cleaned:
+        return None
+    candidates = [cleaned] if cleaned.lower().endswith(".md") else [f"{cleaned}.md", cleaned]
+    for cand in candidates:
+        p = (wiki_dir / cand).resolve()
+        if p.exists():
+            return p
+    # Fallback: Obsidian short wikilink by stem only when no subfolder is specified (e.g. [[threads-open]])
+    if "/" not in cleaned:
+        stem_target = Path(cleaned).stem.lower()
+        for lp in live_pages:
+            if lp.stem.lower() == stem_target:
+                return lp.resolve()
+    return None
+
+
 def check_wiki_integrity(project: Path, wiki_dir: Path) -> tuple[list[str], list[str]]:
     alerts: list[str] = []
     warns: list[str] = []
@@ -290,6 +312,13 @@ def check_wiki_integrity(project: Path, wiki_dir: Path) -> tuple[list[str], list
             resolved = (idx.parent / target_no_anchor).resolve()
             if not resolved.exists():
                 alerts.append(f"⚠ {project.name}/_wiki/index.md: битая ссылка -> {raw_target}")
+            else:
+                linked_resolved.add(resolved)
+        for m in WIKILINK_RE.finditer(idx_txt):
+            raw_wiki = m.group(1).strip()
+            resolved = _resolve_wikilink(raw_wiki, wiki_dir, live_pages)
+            if resolved is None:
+                alerts.append(f"⚠ {project.name}/_wiki/index.md: битая wikilink-ссылка -> [[{raw_wiki}]]")
             else:
                 linked_resolved.add(resolved)
         for lp in live_pages:
@@ -363,7 +392,7 @@ def check_instruments_and_docs(project: Path) -> list[str]:
     for base_name in ("scripts", "tools"):
         hooks_dir = project / base_name / "hooks"
         if hooks_dir.is_dir():
-            skip_hooks = {"_common.py", "run_all_tests.py", "post_tool_dispatch.py"}
+            skip_hooks = {"_common.py", "run_all_tests.py", "post_tool_dispatch.py", "sync-hooks.py", "doctor.py"}
             for hf in sorted(hooks_dir.glob("*.py")):
                 if hf.name in skip_hooks or hf.name.endswith(".test.py"):
                     continue
@@ -382,11 +411,16 @@ def check_instruments_and_docs(project: Path) -> list[str]:
     return warns
 
 
-def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -> tuple[list[str], list[str]]:
+def check_project(
+    project: Path,
+    today: dt.date,
+    is_subordinate: bool = False,
+    allow_no_git: bool = False,
+) -> tuple[list[str], list[str]]:
     if not project.is_dir():
         return [f"⚠ папка проекта не найдена: {project}"], []
 
-    alerts, warns = check_repo_git(project)
+    alerts, warns = check_repo_git(project, allow_no_git=allow_no_git)
     if is_subordinate:
         return alerts, warns
 
@@ -441,6 +475,22 @@ def check_project(project: Path, today: dt.date, is_subordinate: bool = False) -
     return alerts, warns
 
 
+def load_wsignore(root: Path) -> list[str]:
+    f = root / ".wsignore"
+    if not f.is_file():
+        return []
+    patterns: list[str] = []
+    for raw in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        ln = raw.strip()
+        if ln and not ln.startswith("#"):
+            patterns.append(ln.rstrip("/"))
+    return patterns
+
+
+def is_excluded(name: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(name.lower(), pat.lower()) for pat in patterns)
+
+
 def selftest() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -459,7 +509,7 @@ def selftest() -> int:
             newline="\n",
         )
         (proj / "_wiki" / "index.md").write_text(
-            "# Index\n\n- [`threads-open.md`](threads-open.md)\n- [Parked](threads-parked.md)\n- [Broken](missing.md)\n",
+            "# Index\n\n- [[threads-open]]\n- [Parked](threads-parked.md)\n- [Broken](missing.md)\n- [[missing-wiki]]\n",
             encoding="utf-8",
             newline="\n",
         )
@@ -488,6 +538,8 @@ def selftest() -> int:
         assert "15 непустых строк" in joined_a, joined_a
         assert "наступил wake_after" in joined_w, joined_w
         assert "index.md: битая ссылка -> missing.md" in joined_a, joined_a
+        assert "index.md: битая wikilink-ссылка -> [[missing-wiki]]" in joined_a, joined_a
+        assert "забыта живая страница threads-open.md" not in joined_a, joined_a
         assert "index.md: забыта живая страница orphan.md" in joined_a, joined_a
         assert "orphan.md: битая ссылка -> nope.md" in joined_a, joined_a
         assert "встроенный раздел «История»" in joined_a, joined_a
@@ -497,10 +549,19 @@ def selftest() -> int:
         assert "отсутствует флаг --selftest" in joined_w, joined_w
         assert "не упомянут в README.md" in joined_w, joined_w
 
+        # allow_no_git suppresses missing .git alert
+        alerts_nogit, _ = check_project(proj, dt.date(2026, 1, 1), allow_no_git=True)
+        assert not any("не git-репозиторий" in x for x in alerts_nogit), alerts_nogit
+
+        # .wsignore matching
+        (root / ".wsignore").write_text("# comment\nscratch-*\n", encoding="utf-8", newline="\n")
+        pats = load_wsignore(root)
+        assert is_excluded("scratch-demo", pats) and not is_excluded("demo-project", pats)
+
         # Nonexistent path must report error
         na, _ = check_project(root / "missing-dir", dt.date(2026, 1, 1))
         assert any("не найдена" in x for x in na), na
-    print("check-storage.py --selftest: PASS (15 detectors verified)")
+    print("check-storage.py --selftest: PASS (18 detectors verified)")
     return 0
 
 
@@ -511,6 +572,11 @@ def main() -> int:
     parser.add_argument("--project", type=Path, help="Check a single project directory.")
     parser.add_argument("--root", type=Path, help="Check all project directories under root.")
     parser.add_argument("--global-agents", type=Path, help="Optional path to global AGENTS.md.")
+    parser.add_argument("--allow-no-git", action="store_true", help="Do not fail when a project directory is not a git repo.")
+    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="Exclude matching directory names under --root (repeatable).")
+    parser.add_argument("--only-with-wiki", action="store_true", help="Under --root, scan only folders containing _wiki/ or AGENTS.md.")
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON.")
+    parser.add_argument("--quiet", action="store_true", help="Suppress OK message when there are no alerts or warnings.")
     args = parser.parse_args()
 
     if args.selftest:
@@ -530,7 +596,7 @@ def main() -> int:
         all_warns.extend(w)
 
     if args.project:
-        a, w = check_project(args.project.resolve(), today)
+        a, w = check_project(args.project.resolve(), today, allow_no_git=args.allow_no_git)
         all_alerts.extend(a)
         all_warns.extend(w)
 
@@ -540,19 +606,32 @@ def main() -> int:
             all_alerts.append(f"⚠ корневая папка не найдена: {root}")
         else:
             subs = discover_subordinate_dirs(root)
+            exclude_pats = load_wsignore(root) + list(args.exclude)
             for child in sorted(root.iterdir()):
                 if not child.is_dir() or child.name.startswith(".") or child.name in SERVICE_DIRS:
                     continue
-                a, w = check_project(child, today, is_subordinate=child.name.lower() in subs)
+                if is_excluded(child.name, exclude_pats):
+                    continue
+                if args.only_with_wiki and not (child / "_wiki").is_dir() and not (child / "AGENTS.md").is_file():
+                    continue
+                a, w = check_project(
+                    child,
+                    today,
+                    is_subordinate=child.name.lower() in subs,
+                    allow_no_git=args.allow_no_git,
+                )
                 all_alerts.extend(a)
                 all_warns.extend(w)
 
-    for line in all_alerts:
-        print(line)
-    for line in all_warns:
-        print(line)
-    if not all_alerts and not all_warns:
-        print("OK: все проверки в пределах порогов.")
+    if args.json:
+        print(json.dumps({"ok": not all_alerts, "alerts": all_alerts, "warns": all_warns}, ensure_ascii=False, indent=2))
+    else:
+        for line in all_alerts:
+            print(line)
+        for line in all_warns:
+            print(line)
+        if not all_alerts and not all_warns and not args.quiet:
+            print("OK: все проверки в пределах порогов.")
     return 1 if all_alerts else 0
 
 

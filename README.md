@@ -32,7 +32,7 @@
 
 ## Быстрый старт: два пути внедрения
 
-- **Путь 1 — Поставить как готовый плагин** (**Antigravity**, **Claude Code**, **DeepSeek Harness `dsh`**): вы сразу получаете 6 навыков (`ws-*`), 3 чистых read-only субагента (`ws-*`) и 6 хуков-сторожей. Плагин никогда не трогает ваши `AGENTS.md` и `_wiki/`. Инструкция по установке и безопасному обновлению — в [PLUGIN.md](PLUGIN.md).
+- **Путь 1 — Поставить как готовый плагин** (**Antigravity**, **Claude Code**, **DeepSeek Harness `dsh`**): подключает навыки (`ws-*`), хуки-сторожа (6 шт.) и чистых read-only субагентов (в `dsh` субагенты передаются промптом — см. матрицу поддержки и инструкцию в [PLUGIN.md](PLUGIN.md)). Плагин никогда не трогает ваши `AGENTS.md` и `_wiki/`.
 - **Путь 2 — Внедрить без плагина (вручную или через агента, любой харнесс):** начните с Уровня 1 ниже и добирайте слои по мере роста проектов.
 
 ### Уровень 1 — Старт за 15 минут (0 скриптов, любой харнесс)
@@ -60,7 +60,7 @@
 
 ### Уровень 3 — Автоматизация и защита (полный набор)
 1. Подключите порогомер [scripts/storage/check-storage.py](scripts/storage/check-storage.py), сборщик оглавлений [scripts/storage/wiki-toc.py](scripts/storage/wiki-toc.py) и детектор дублей [scripts/storage/find-promoted-duplicates.py](scripts/storage/find-promoted-duplicates.py).
-2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет `git push` без подтверждения, запрет `git add -A` в общих репо, тормоз необратимых команд, запрет убийства процессов по имени, будильник `wake_after`) — вручную или через [PLUGIN.md](PLUGIN.md).
+2. Включите базовые хуки-сторожа из [scripts/hooks/](scripts/hooks/) (защита секретов, запрет `git push` без подтверждения, запрет `git add -A` в общих репо, тормоз необратимых команд, запрет убийства процессов по имени, будильник `wake_after`) — вручную или через [PLUGIN.md](PLUGIN.md) — и проверьте их на своей машине командой `python3 scripts/hooks/doctor.py`.
 3. Подключите профили чистых read-only субагентов ([ws-reviewer.md](agents/ws-reviewer.md), [ws-blind-reader.md](agents/ws-blind-reader.md), [ws-extractor.md](agents/ws-extractor.md)) и 6 базовых навыков из [skills/](skills/).
 4. Если у вас **5+ проектов** — посмотрите опциональный режим «Штаб» в [examples/portfolio-hub.md](examples/portfolio-hub.md).
 

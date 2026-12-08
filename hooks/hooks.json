@@ -7,7 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/secret_guard.py\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs\" secret_guard.py",
+            "timeout": 15
           }
         ]
       },
@@ -16,19 +17,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git_push_guard.py\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs\" git_push_guard.py",
+            "timeout": 15
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git_add_all_guard.py\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs\" git_add_all_guard.py",
+            "timeout": 15
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/irreversible_guard.py\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs\" irreversible_guard.py",
+            "timeout": 15
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/kill_by_name_guard.py\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs\" kill_by_name_guard.py",
+            "timeout": 15
           }
         ]
       }
@@ -38,7 +43,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/wake_after_reminder.py\""
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs\" wake_after_reminder.py",
+            "timeout": 15
           }
         ]
       }

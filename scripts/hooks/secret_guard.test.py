@@ -24,8 +24,11 @@ def run_hook(payload: dict) -> subprocess.CompletedProcess[str]:
 
 
 def main() -> None:
-    # 1. Antigravity: deny reading .env, allow .env.example and id_ed25519.pub
+    # 1. Antigravity: deny reading .env (read_file & view_file), allow .env.example and id_ed25519.pub
     r = run_hook({"toolCall": {"name": "read_file", "args": {"Path": "/repo/.env"}}})
+    assert r.returncode == 0 and json.loads(r.stdout)["decision"] == "deny", r.stdout
+
+    r = run_hook({"toolCall": {"name": "view_file", "args": {"AbsolutePath": "/repo/.env"}}})
     assert r.returncode == 0 and json.loads(r.stdout)["decision"] == "deny", r.stdout
 
     r = run_hook({"toolCall": {"name": "read_file", "args": {"Path": "/repo/.env.example"}}})
@@ -63,7 +66,17 @@ def main() -> None:
     r = run_hook({"tool_name": "Bash", "tool_input": {"command": "git status"}})
     assert r.returncode == 0, (r.returncode, r.stderr)
 
-    print("secret_guard.test.py: PASS (11 cases)")
+    # 7. DeepSeek dsh lowercase tools (pwsh, read, subagent)
+    r = run_hook({"tool_name": "pwsh", "tool_input": {"command": "Get-Content .env"}})
+    assert r.returncode == 2 and "secret-guard" in r.stderr, (r.returncode, r.stderr)
+
+    r = run_hook({"tool_name": "read", "tool_input": {"path": ".env.local"}})
+    assert r.returncode == 2 and "secret-guard" in r.stderr, (r.returncode, r.stderr)
+
+    r = run_hook({"tool_name": "subagent", "tool_input": {"task": "Use token ghp_1234567890abcdefghij1234"}})
+    assert r.returncode == 2 and "secret-guard" in r.stderr, (r.returncode, r.stderr)
+
+    print("secret_guard.test.py: PASS (15 cases)")
 
 
 if __name__ == "__main__":

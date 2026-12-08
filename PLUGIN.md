@@ -6,7 +6,13 @@
 
 ---
 
-## 1. Установка в 3 харнессах
+## 1. Матрица поддержки и установка в 3 харнессах
+
+| Харнесс | Навыки (`ws-*`, 6 шт.) | Субагенты (`ws-*`, 3 шт.) | Хуки-сторожа (6 шт.) |
+|---|---|---|---|
+| **Antigravity** | ✅ Из коробки (`skills/`) | ✅ Из коробки (`agents/`) | ✅ Из коробки (`hooks.json`) |
+| **Claude Code** | ✅ Из коробки (`skills/`) | ✅ Из коробки (`agents/`) | ✅ Из коробки (`hooks/hooks.json` + `run-hook.mjs`) |
+| **DeepSeek Harness (`dsh`)** | ✅ Из коробки (`ws-skills` в `cordis.patch.yml`) | ⚠️ Ручной промпт (в `dsh` нет файлового реестра профилей; используйте текст из `agents/ws-*.md` при вызове `subagent`) | ✅ Из коробки (`ws-hooks` → `hooks/dsh-hooks.json` с `pluginRoot` и `run-hook.mjs`) |
 
 ### Antigravity
 Манифест: `plugin.json` и `hooks.json` в корне репозитория.
@@ -32,12 +38,21 @@ claude --plugin-dir /path/to/agent-workspace-standard
 ```
 
 ### DeepSeek Harness (`dsh`)
-Манифест: `package.json` (`dsh.bundle.patch`) и `cordis.patch.yml` (монтирует мост `@deepseek-ai/dsh-hooks-claude-code` на `./hooks/hooks.json`).
+Манифест: `package.json` (`dsh.bundle.patch` + зависимости `@deepseek-ai/dsh-hooks-claude-code` и `@deepseek-ai/dsh-hook-protocol`) и `cordis.patch.yml` (монтирует `ws-hooks` на `hooks/dsh-hooks.json` с автоподстановкой `pluginRoot` и `ws-skills` на `skills/` через изолированный провайдер `@deepseek-ai/dsh-skill-filesystem`).
 
 ```bash
 dsh plugin --profile <name> add "github:photomakes/agent-workspace-standard"
 ```
-> Примечание: мост `@deepseek-ai/dsh-hooks-claude-code` исполняет `command`-хуки из `hooks/hooks.json`. Если в вашем профиле `dsh` переменная `CLAUDE_PLUGIN_ROOT` не задаётся автоматически, укажите её равной пути к установленному пакету. Навыки `skills/ws-*/SKILL.md` при необходимости подключаются в `.agents/skills/` или `~/.dsh/skills/` (симлинк / junction).
+
+После установки проверьте живую работу хуков и интерпретатора Python на вашей машине (включая десктопный Electron-профиль, где `dsh --dump-config` недоступен):
+```bash
+python scripts/hooks/doctor.py
+```
+
+> **Примечания для `dsh`:**
+> - **Предрелизные версии `dsh` (например `0.2.2-rc.5`):** если ваш рантайм требует строгого совпадения peer-версий с мостом, доустановите точные версии рантайма: `dsh plugin --profile <name> add "@deepseek-ai/dsh-hooks-claude-code@<версия>" "@deepseek-ai/dsh-hook-protocol@<версия>"`.
+> - **Ручное подключение навыков (если не используете `cordis.patch.yml`):** на macOS/Linux — `ln -s`, на Windows — junction без прав администратора: `mklink /J "%USERPROFILE%\.dsh\skills\ws-storage-lint" "<путь-к-плагину>\skills\ws-storage-lint"`.
+> - **Субагенты `ws-*`:** в `dsh` субагенты создаются динамически — копируйте системный промпт из `agents/ws-reviewer.md`, `agents/ws-blind-reader.md` или `agents/ws-extractor.md` при вызове `subagent`.
 
 ---
 
@@ -103,16 +118,25 @@ dsh plugin --profile <name> add "github:photomakes/agent-workspace-standard"
 - Если вам нужна постоянная индивидуальная конфигурация хуков (отключить часть хуков или заменить `python3` на `python -X utf8` на Windows без конфликтов при `git pull`), используйте **Режим 2** — скопируйте нужные записи в свой пользовательский `hooks.json` / `.claude/settings.json` (см. примеры в [adapters/harnesses-and-os.md](adapters/harnesses-and-os.md)).
 - В локальном клоне плагина Antigravity для временного отключения достаточно поставить `"enabled": false` у нужного ключа `ws-*` в `hooks.json` (учтите, что локальная правка потребует слияния при `git pull`).
 
-**Нюанс Windows (`python3`):** конфиги хуков вызывают `python3`. На Windows отключите системную заглушку `python3.exe` в *Settings → Apps → Advanced app settings → App execution aliases*, чтобы `python3` запускал реальный Python 3 (либо подключите хуки через Режим 2 с `python -X utf8`).
+**Нюанс Windows (`python3` и заглушка Microsoft Store):**
+- В **Claude Code** (`hooks/hooks.json`) и **DeepSeek Harness** (`hooks/dsh-hooks.json`) хуки запускаются через кросс-платформенный лаунчер `scripts/hooks/run-hook.mjs`: он сам пропускает заглушку Microsoft Store (`exit 9009`), находит рабочий Python 3 (`WS_PYTHON` → `PYTHON` → `python` / `py -3` / `python3`) и громко сообщает об ошибке, если Python 3 не найден. При необходимости укажите путь к интерпретатору в переменной окружения `WS_PYTHON`.
+- В **Antigravity** (`hooks.json`) используется прямой вызов `python3`: на Windows отключите системную заглушку `python3.exe` в *Settings → Apps → Advanced app settings → App execution aliases* (либо подключите хуки через Режим 2 с `python -X utf8`).
 
 ---
 
-## 6. Проверка целостности (для мейнтейнеров)
+## 6. Проверка целостности (для пользователей и мейнтейнеров)
 
-Перед релизом или после правок в самом репозитории `agent-workspace-standard` запустите встроенный валидатор и тесты хуков:
+Проверить живую работу хуков и интерпретатора на своей машине (`ws-doctor`):
+```bash
+python3 scripts/hooks/doctor.py
+```
+
+Перед релизом или после правок в самом репозитории `agent-workspace-standard` запустите синхронизацию, валидатор и тесты:
 
 ```bash
+python3 scripts/hooks/sync-hooks.py --check
 python3 scripts/storage/validate-plugin.py --selftest
 python3 scripts/storage/validate-plugin.py
 python3 scripts/hooks/run_all_tests.py
+python3 scripts/hooks/doctor.py --selftest
 ```

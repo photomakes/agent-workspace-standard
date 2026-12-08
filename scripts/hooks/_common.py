@@ -61,22 +61,28 @@ def get_normalized_action(payload: dict[str, Any]) -> tuple[str, dict[str, str]]
         args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
         if name == "run_command":
             return "shell", {"command": str(args.get("CommandLine") or "")}
-        if name == "read_file":
-            return "read_file", {"path": str(args.get("Path") or "")}
+        if name in ("read_file", "view_file"):
+            return "read_file", {"path": str(args.get("Path") or args.get("AbsolutePath") or "")}
         if name == "invoke_subagent":
             return "subagent", {"prompt": str(args.get("Prompt") or "")}
         return "", {}
 
     tool_name = str(payload.get("tool_name") or "").lower()
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    if tool_name in ("bash", "shell", "run_command", "exec", "terminal"):
-        cmd = tool_input.get("command") or tool_input.get("CommandLine") or tool_input.get("cmd") or ""
+    if tool_name in ("bash", "pwsh", "powershell", "shell", "run_command", "exec", "terminal"):
+        cmd = (
+            tool_input.get("command")
+            or tool_input.get("CommandLine")
+            or tool_input.get("cmd")
+            or tool_input.get("script")
+            or ""
+        )
         return "shell", {"command": str(cmd)}
     if tool_name in ("read", "read_file", "view_file"):
         path = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("Path") or ""
         return "read_file", {"path": str(path)}
     if tool_name in ("agent", "task", "subagent", "invoke_subagent"):
-        prompt = tool_input.get("prompt") or tool_input.get("Prompt") or ""
+        prompt = tool_input.get("prompt") or tool_input.get("Prompt") or tool_input.get("task") or ""
         return "subagent", {"prompt": str(prompt)}
 
     return "", {}

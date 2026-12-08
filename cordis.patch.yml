@@ -1,7 +1,18 @@
-# DeepSeek Harness (dsh) bundle patch — mounts Claude Code compatible command hooks
-# All scripts in scripts/hooks/ auto-detect the exitcode protocol (exit 2 + stderr).
+# DeepSeek Harness (dsh) bundle patch:
+# 1. ws-hooks  — mounts @deepseek-ai/dsh-hooks-claude-code on hooks/dsh-hooks.json
+#                with pluginRoot resolved relative to the installed bundle package.
+# 2. ws-skills — registers the plugin's skills/ws-* directory via an isolated
+#                @deepseek-ai/dsh-skill-filesystem provider (does not touch default roots).
 - insert:
     - id: ws-hooks
       name: '@deepseek-ai/dsh-hooks-claude-code'
       config:
-        configPath: ./hooks/hooks.json
+        configPath: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-workspace-standard/package.json')), 'hooks', 'dsh-hooks.json')
+        pluginRoot: !!js process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-workspace-standard/package.json'))
+    - id: ws-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: ws-standard
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-workspace-standard/package.json')), 'skills')

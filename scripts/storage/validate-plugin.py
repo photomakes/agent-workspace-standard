@@ -35,6 +35,8 @@ ANTIGRAVITY_ALLOWED_FIELDS = {
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 AG_SCRIPT_RE = re.compile(r"(?:^|[\s\"'])\./(scripts/hooks/[A-Za-z0-9_.-]+\.py)(?:[\s\"']|$)")
 CC_SCRIPT_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/(scripts/hooks/[A-Za-z0-9_.-]+\.py)")
+CC_LAUNCHER_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/hooks/run-hook\.mjs[\"']?\s+([A-Za-z0-9_.-]+\.py)")
+DSH_KNOWN_TOOLS = {"*", "bash", "pwsh", "read", "write", "edit", "subagent", "workflow"}
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 
@@ -140,6 +142,7 @@ def _check_hook_handler(
     root: Path,
     scripts_out: set[str],
     errors: list[str],
+    allow_launcher: bool = False,
 ) -> None:
     if not isinstance(h, dict):
         errors.append(f"{context}: обработчик хука должен быть объектом")
@@ -149,6 +152,12 @@ def _check_hook_handler(
         errors.append(f"{context}: отсутствует или пустое поле 'command'")
         return
     matches = pattern.findall(cmd)
+    if not matches and allow_launcher:
+        launcher_matches = CC_LAUNCHER_RE.findall(cmd)
+        if launcher_matches:
+            if not (root / "scripts" / "hooks" / "run-hook.mjs").is_file():
+                errors.append(f"{context}: отсутствует лаунчер scripts/hooks/run-hook.mjs")
+            matches = [f"scripts/hooks/{name}" for name in launcher_matches]
     if not matches:
         errors.append(f"{context}: команда должна ссылаться на '{expected_prefix}scripts/hooks/<name>.py' (получено: {cmd})")
         return
@@ -156,6 +165,19 @@ def _check_hook_handler(
         scripts_out.add(rel)
         if not (root / rel).is_file():
             errors.append(f"{context}: скрипт не найден: {rel}")
+
+
+def _extract_patch_config_path(raw_val: str) -> str | None:
+    val = raw_val.strip()
+    if val.startswith("!!js"):
+        # Extract joined path segments after resolve(...), e.g. ), 'hooks', 'dsh-hooks.json')
+        m = re.search(r"\)\s*,\s*(['\"][^'\"]+['\"](?:\s*,\s*['\"][^'\"]+['\"])*)\s*\)\s*$", val)
+        if m:
+            parts = re.findall(r"['\"]([^'\"]+)['\"]", m.group(1))
+            if parts:
+                return "/".join(parts)
+        return None
+    return _strip_yaml_scalar(val) or None
 
 
 def validate_plugin(root: Path) -> list[str]:
@@ -212,20 +234,30 @@ def validate_plugin(root: Path) -> list[str]:
                 patch_text = _read_utf8(patch_path, errors)
                 if patch_text is not None:
                     cfg_val: str | None = None
+                    patch_pkg_names: list[str] = []
                     for raw_line in patch_text.splitlines():
                         stripped = raw_line.strip()
                         if not stripped or stripped.startswith("#"):
                             continue
-                        m = re.match(r"^configPath:\s*(.+)$", stripped)
-                        if m:
-                            cfg_val = _strip_yaml_scalar(m.group(1))
-                            break
+                        m_cfg = re.match(r"^configPath:\s*(.+)$", stripped)
+                        if m_cfg and cfg_val is None:
+                            cfg_val = _extract_patch_config_path(m_cfg.group(1))
+                        m_name = re.match(r"^name:\s*(.+)$", stripped)
+                        if m_name:
+                            pname = _strip_yaml_scalar(m_name.group(1))
+                            if pname:
+                                patch_pkg_names.append(pname)
                     if not cfg_val:
                         errors.append(f"{patch_rel}: не найден configPath для моста хуков")
                     else:
                         cfg_target = (patch_path.parent / cfg_val).resolve()
                         if not cfg_target.is_file():
                             errors.append(f"{patch_rel}: configPath указывает на несуществующий файл: {cfg_val}")
+                    deps = pkg.get("dependencies") if isinstance(pkg.get("dependencies"), dict) else {}
+                    if "@deepseek-ai/dsh-hooks-claude-code" in patch_pkg_names:
+                        for req_dep in ("@deepseek-ai/dsh-hooks-claude-code", "@deepseek-ai/dsh-hook-protocol"):
+                            if req_dep not in deps:
+                                errors.append(f"package.json: отсутствует зависимость '{req_dep}', требуемая в {patch_rel}")
 
     if len(names) > 1:
         errors.append(f"Рассинхрон 'name' между манифестами: {sorted(names)}")
@@ -306,12 +338,54 @@ def validate_plugin(root: Path) -> list[str]:
                             root,
                             cc_scripts,
                             errors,
+                            allow_launcher=True,
+                        )
+
+    dsh_hooks_path = root / "hooks" / "dsh-hooks.json"
+    dsh_hooks = load_json(dsh_hooks_path, errors) if dsh_hooks_path.is_file() else None
+    dsh_scripts: set[str] = set()
+    if dsh_hooks is not None:
+        dsh_map = dsh_hooks.get("hooks")
+        if not isinstance(dsh_map, dict):
+            errors.append("hooks/dsh-hooks.json: отсутствует объект 'hooks'")
+        else:
+            for ev, groups in dsh_map.items():
+                if not isinstance(groups, list):
+                    errors.append(f"hooks/dsh-hooks.json: '{ev}' должен быть списком")
+                    continue
+                for grp in groups:
+                    if not isinstance(grp, dict) or not isinstance(grp.get("hooks"), list):
+                        errors.append(f"hooks/dsh-hooks.json ({ev}): элемент должен быть объектом со списком 'hooks'")
+                        continue
+                    matcher = grp.get("matcher")
+                    if ev == "PreToolUse" and isinstance(matcher, str) and matcher.strip():
+                        tokens = [t.strip() for t in matcher.split("|") if t.strip()]
+                        unknown_tools = [t for t in tokens if t not in DSH_KNOWN_TOOLS]
+                        if unknown_tools:
+                            errors.append(
+                                f"hooks/dsh-hooks.json ({ev}): неизвестные или неверного регистра инструменты DSH в matcher '{matcher}': {unknown_tools}"
+                            )
+                    for h in grp["hooks"]:
+                        _check_hook_handler(
+                            h,
+                            CC_SCRIPT_RE,
+                            "${CLAUDE_PLUGIN_ROOT}/",
+                            f"hooks/dsh-hooks.json ({ev})",
+                            root,
+                            dsh_scripts,
+                            errors,
+                            allow_launcher=True,
                         )
 
     if ag_hooks is not None and cc_hooks is not None and ag_scripts != cc_scripts:
         errors.append(
             f"Набор скриптов в hooks.json и hooks/hooks.json расходится: "
             f"только в AG={sorted(ag_scripts - cc_scripts)}, только в CC={sorted(cc_scripts - ag_scripts)}"
+        )
+    if ag_hooks is not None and dsh_hooks is not None and ag_scripts != dsh_scripts:
+        errors.append(
+            f"Набор скриптов в hooks.json и hooks/dsh-hooks.json расходится: "
+            f"только в AG={sorted(ag_scripts - dsh_scripts)}, только в DSH={sorted(dsh_scripts - ag_scripts)}"
         )
 
     # 3. Skills, agents, ownership boundary, no legacy duplicates
@@ -410,6 +484,7 @@ def validate_plugin(root: Path) -> list[str]:
 def _make_valid_sandbox(root: Path) -> None:
     _write_utf8(root / "scripts" / "hooks" / "demo_guard.py", "# demo\n")
     _write_utf8(root / "scripts" / "hooks" / "start_hook.py", "# start\n")
+    _write_utf8(root / "scripts" / "hooks" / "run-hook.mjs", "// launcher\n")
     _write_utf8(
         root / "plugin.json",
         json.dumps({"name": "demo-plugin", "version": "1.0.0", "description": "Demo"}),
@@ -420,11 +495,21 @@ def _make_valid_sandbox(root: Path) -> None:
     )
     _write_utf8(
         root / "package.json",
-        json.dumps({"name": "demo-plugin", "version": "1.0.0", "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}),
+        json.dumps(
+            {
+                "name": "demo-plugin",
+                "version": "1.0.0",
+                "dependencies": {
+                    "@deepseek-ai/dsh-hook-protocol": ">=0.2.2-rc.5 <1.0.0",
+                    "@deepseek-ai/dsh-hooks-claude-code": ">=0.2.2-rc.5 <1.0.0",
+                },
+                "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
+            }
+        ),
     )
     _write_utf8(
         root / "cordis.patch.yml",
-        "# comment\n- insert:\n  - id: ws-hooks\n    config:\n      configPath: ./hooks/hooks.json\n",
+        "# comment\n- insert:\n  - id: ws-hooks\n    name: '@deepseek-ai/dsh-hooks-claude-code'\n    config:\n      configPath: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('demo-plugin/package.json')), 'hooks', 'dsh-hooks.json')\n",
     )
     _write_utf8(
         root / "hooks.json",
@@ -444,8 +529,19 @@ def _make_valid_sandbox(root: Path) -> None:
         json.dumps(
             {
                 "hooks": {
-                    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/demo_guard.py"'}]}],
-                    "SessionStart": [{"hooks": [{"type": "command", "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/start_hook.py"'}]}],
+                    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs" demo_guard.py'}]}],
+                    "SessionStart": [{"hooks": [{"type": "command", "command": 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs" start_hook.py'}]}],
+                }
+            }
+        ),
+    )
+    _write_utf8(
+        root / "hooks" / "dsh-hooks.json",
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [{"matcher": "bash|pwsh", "hooks": [{"type": "command", "command": 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs" demo_guard.py'}]}],
+                    "SessionStart": [{"hooks": [{"type": "command", "command": 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs" start_hook.py'}]}],
                 }
             }
         ),
@@ -515,7 +611,30 @@ def selftest() -> int:
         assert any("Битая ссылка" in e for e in errs), errs
         assert any("dsh.bundle.patch" in e for e in errs), errs
 
-    print("validate-plugin.py --selftest: PASS (valid + 3 multi-fault negative suites verified)")
+        # Case 5: DSH missing dependencies + wrong-case DSH matcher
+        bad_dsh = base / "bad_dsh"
+        _make_valid_sandbox(bad_dsh)
+        _write_utf8(
+            bad_dsh / "package.json",
+            json.dumps({"name": "demo-plugin", "version": "1.0.0", "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}),
+        )
+        _write_utf8(
+            bad_dsh / "hooks" / "dsh-hooks.json",
+            json.dumps(
+                {
+                    "hooks": {
+                        "PreToolUse": [{"matcher": "Bash|Read", "hooks": [{"type": "command", "command": 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs" demo_guard.py'}]}],
+                        "SessionStart": [{"hooks": [{"type": "command", "command": 'node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-hook.mjs" start_hook.py'}]}],
+                    }
+                }
+            ),
+        )
+        errs = validate_plugin(bad_dsh)
+        assert any("@deepseek-ai/dsh-hooks-claude-code" in e for e in errs), errs
+        assert any("@deepseek-ai/dsh-hook-protocol" in e for e in errs), errs
+        assert any("неверного регистра инструменты DSH" in e for e in errs), errs
+
+    print("validate-plugin.py --selftest: PASS (valid + 4 multi-fault negative suites verified)")
     return 0
 
 

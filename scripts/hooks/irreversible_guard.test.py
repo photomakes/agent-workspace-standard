@@ -46,7 +46,11 @@ def main() -> None:
     r = run_hook({"tool_name": "Bash", "tool_input": {"command": "ls -la"}})
     assert r.returncode == 0, (r.returncode, r.stderr)
 
-    print("irreversible_guard.test.py: PASS (8 cases)")
+    # 4. DeepSeek dsh Windows shell tool (pwsh): block git reset --hard with exit 2
+    r = run_hook({"tool_name": "pwsh", "tool_input": {"command": "git reset --hard"}})
+    assert r.returncode == 2 and "irreversible-guard" in r.stderr, (r.returncode, r.stderr)
+
+    print("irreversible_guard.test.py: PASS (9 cases)")
 
 
 if __name__ == "__main__":

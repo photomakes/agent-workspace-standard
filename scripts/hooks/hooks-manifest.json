@@ -1,0 +1,72 @@
+{
+  "description": "Agent Workspace Standard safety guards (ws-*) and wake_after session reminder",
+  "default_timeout": 15,
+  "hooks": [
+    {
+      "id": "ws-secret-guard",
+      "event": "PreToolUse",
+      "script": "secret_guard.py",
+      "timeout": 15,
+      "matchers": {
+        "antigravity": "run_command|read_file|view_file|invoke_subagent",
+        "claude_code": "Bash|Read|Agent",
+        "dsh": "bash|pwsh|read|subagent"
+      }
+    },
+    {
+      "id": "ws-git-push-guard",
+      "event": "PreToolUse",
+      "script": "git_push_guard.py",
+      "timeout": 15,
+      "matchers": {
+        "antigravity": "run_command",
+        "claude_code": "Bash",
+        "dsh": "bash|pwsh"
+      }
+    },
+    {
+      "id": "ws-git-add-all-guard",
+      "event": "PreToolUse",
+      "script": "git_add_all_guard.py",
+      "timeout": 15,
+      "matchers": {
+        "antigravity": "run_command",
+        "claude_code": "Bash",
+        "dsh": "bash|pwsh"
+      }
+    },
+    {
+      "id": "ws-irreversible-guard",
+      "event": "PreToolUse",
+      "script": "irreversible_guard.py",
+      "timeout": 15,
+      "matchers": {
+        "antigravity": "run_command",
+        "claude_code": "Bash",
+        "dsh": "bash|pwsh"
+      }
+    },
+    {
+      "id": "ws-kill-by-name-guard",
+      "event": "PreToolUse",
+      "script": "kill_by_name_guard.py",
+      "timeout": 15,
+      "matchers": {
+        "antigravity": "run_command",
+        "claude_code": "Bash",
+        "dsh": "bash|pwsh"
+      }
+    },
+    {
+      "id": "ws-wake-after-reminder",
+      "event": "SessionStart",
+      "script": "wake_after_reminder.py",
+      "timeout": 15,
+      "matchers": {
+        "antigravity": null,
+        "claude_code": null,
+        "dsh": null
+      }
+    }
+  ]
+}

@@ -6,16 +6,16 @@
 
 ## 1. Скрипты контроля хранилищ (`scripts/storage/`)
 
-- **`check-storage.py`** — порогомер ярусов A–D для одного проекта (`--project`) или целого рабочего пространства (`--root`).
+- **`check-storage.py`** — порогомер ярусов A–D для одного проекта (`--project`) или целого рабочего пространства (`--root`). Поддерживает markdown-ссылки и `[[wikilinks]]`, файл исключений `.wsignore`, флаги `--allow-no-git`, `--exclude <glob>`, `--only-with-wiki`, `--json` и `--quiet`.
   ```bash
   # Самотест (проверяет, что детекторы реально срабатывают на битых данных)
   python3 scripts/storage/check-storage.py --selftest
 
-  # Проверка одного проекта
-  python3 scripts/storage/check-storage.py --project /path/to/my-project
+  # Проверка одного проекта (в т. ч. без git)
+  python3 scripts/storage/check-storage.py --project /path/to/my-project [--allow-no-git]
 
-  # Проверка всей папки проектов (+ опционально глобальный AGENTS.md)
-  python3 scripts/storage/check-storage.py --root /path/to/workspace --global-agents ~/.gemini/config/AGENTS.md
+  # Проверка всей папки проектов (только с _wiki/AGENTS.md, с исключениями и JSON-выводом)
+  python3 scripts/storage/check-storage.py --root /path/to/workspace --only-with-wiki --exclude "archive-*" [--json]
   ```
 
 - **`wiki-toc.py`** — автосборка `wiki/index.md` общей вики (`--wiki`) и проектных `_wiki/index.md` с маркерами и подпапками (`--project`), обновление `## Оглавление` в `*reasons*.md`, проверка лимитов и битых `[[wikilinks]]`.
@@ -59,7 +59,7 @@
   python3 scripts/storage/find-promoted-duplicates.py --root /path/to/workspace --global-agents ~/.gemini/config/AGENTS.md
   ```
 
-- **`validate-plugin.py`** — проверяет целостность плагина (все 3 манифеста, совпадение `name`/`version`, пути хуков в `hooks.json` и `hooks/hooks.json`, frontmatter и префиксы `ws-` у навыков и субагентов, отсутствие битых ссылок на перенесённые шаблоны).
+- **`validate-plugin.py`** — проверяет целостность плагина (все 3 манифеста, совпадение `name`/`version`, зависимости DSH в `package.json`, пути хуков и регистр матчеров в `hooks.json`, `hooks/hooks.json` и `hooks/dsh-hooks.json`, frontmatter и префиксы `ws-` у навыков и субагентов, отсутствие битых ссылок).
   ```bash
   python3 scripts/storage/validate-plugin.py --selftest
   python3 scripts/storage/validate-plugin.py
@@ -86,10 +86,18 @@
 
 При необходимости протокол можно задать явно через переменную окружения `HOOK_PROTOCOL=antigravity` или `HOOK_PROTOCOL=exitcode`.
 
-### Запуск всех тестов хуков
+### Инфраструктура и диагностика хуков
+
+- **`run-hook.mjs`** — кросс-платформенный Node.js-лаунчер для Claude Code и DeepSeek Harness (`dsh`): автоматически обходит заглушку `python3.exe` Microsoft Store на Windows, поддерживает переопределение через `WS_PYTHON` и громко сообщает, если Python 3 не найден.
+- **`hooks-manifest.json` + `sync-hooks.py`** — единый источник правды для генерации и сверки `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code) и `hooks/dsh-hooks.json` (DSH) с одинаковыми таймаутами (`15` с) и корректными матчерами под каждый харнесс.
+- **`doctor.py` (`ws-doctor`)** — живой smoke-тест установки на машине пользователя: проверяет Python, `run-hook.mjs`, синхронизацию конфигов и реальное срабатывание каждого сторожа (`exit 2` на заведомо опасном вызове).
+
+### Запуск всех тестов и диагностики хуков
 
 ```bash
 python3 scripts/hooks/run_all_tests.py
+python3 scripts/hooks/sync-hooks.py --selftest
+python3 scripts/hooks/doctor.py
 ```
 
 *(На Windows используйте `python -X utf8 ...`.)*
