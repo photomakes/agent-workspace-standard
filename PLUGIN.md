@@ -14,7 +14,7 @@
 |---|---|---|---|
 | **Antigravity** | ✅ Из коробки (`skills/`) | ✅ Из коробки (`agents/`) | ✅ Из коробки (`hooks.json`) |
 | **Claude Code** | ✅ Из коробки (`skills/`) | ✅ Из коробки (`agents/`) | ✅ Из коробки (`hooks/hooks.json` + `run-hook.mjs`) |
-| **DeepSeek Harness (`dsh`)** | ✅ Из коробки (`ws-skills` в `cordis.patch.yml`) | ⚠️ Ручной промпт (в `dsh` нет файлового реестра профилей; используйте текст из `agents/ws-*.md` при вызове `subagent`) | ✅ Из коробки (`ws-hooks` → `hooks/dsh-hooks.json` с `pluginRoot` и `run-hook.mjs`) |
+| **DeepSeek Harness (`dsh`)** | ✅ Из коробки (`ws-skills` в `cordis.patch.yml`) | ⚠️ Ручной промпт (в `dsh` нет файлового реестра профилей; используйте текст из `agents/ws-*.md` при вызове `subagent`) | ✅ Из коробки (встроенный Cordis-плагин `dsh-plugin.mjs` на `tools/pre-execute`, без внешних зависимостей) |
 
 ### Antigravity
 Манифест: `plugin.json` и `hooks.json` в корне репозитория.
@@ -42,10 +42,9 @@ claude --plugin-dir /path/to/agent-workspace-standard
 ```
 
 ### DeepSeek Harness (`dsh`)
-Манифест: `package.json` (`dsh.bundle.patch` + зависимости `@deepseek-ai/dsh-hooks-claude-code` и `@deepseek-ai/dsh-hook-protocol`) и `cordis.patch.yml` (монтирует `ws-hooks` на `hooks/dsh-hooks.json` с автоподстановкой `pluginRoot` и `ws-skills` на `skills/` через изолированный провайдер `@deepseek-ai/dsh-skill-filesystem`).
+Манифест: `package.json` (`main: ./dsh-plugin.mjs`, `dsh.bundle.patch`, **0 внешних зависимостей**) и `cordis.patch.yml` (монтирует встроенный Cordis-плагин `ws-hooks` напрямую на событие `tools/pre-execute` и `ws-skills` на `skills/` через изолированный провайдер `@deepseek-ai/dsh-skill-filesystem`).
 
 ```bash
-# Узнать имя профиля (если нужно) и установить плагин
 dsh plugin --profile <name> add "github:photomakes/agent-workspace-standard"
 ```
 
@@ -56,8 +55,7 @@ python scripts/hooks/doctor.py
 ```
 
 > **Примечания для `dsh`:**
-> - **Встроенный Python и живой журнал:** лаунчер `scripts/hooks/run-hook.mjs` сам ищет встроенный Python из рантайма `dsh` (`<DSH_HOME>/dsh-runtimes/*/dependencies/python/python.exe`), поэтому на Windows с `dsh` отдельный Python в `PATH` не обязателен. Каждое срабатывание хука фиксируется одной строкой (`время | скрипт | exit`) в `~/.dsh/ws-hooks.log` (путь можно переопределить через `WS_HOOK_LOG=<путь>` или выключить через `WS_HOOK_LOG=off`).
-> - **Предрелизные версии `dsh` (например `0.2.2-rc.5`):** если при установке в логе появится ошибка несовпадения peer-версий, посмотрите версию рантайма командой `dsh --version` и доустановите пакеты этой же версии: `dsh plugin --profile <name> add "@deepseek-ai/dsh-hooks-claude-code@<версия>" "@deepseek-ai/dsh-hook-protocol@<версия>"`.
+> - **Встроенный Python и живой журнал:** `dsh-plugin.mjs` и `scripts/hooks/run-hook.mjs` сами ищут встроенный Python из рантайма `dsh` (`<DSH_HOME>/dsh-runtimes/*/dependencies/python/python.exe`), поэтому на Windows с `dsh` отдельный Python в `PATH` не обязателен. Загрузка плагина (`exit=apply`) и каждое срабатывание хука фиксируются одной строкой (`время | скрипт | exit | tool`) в `~/.dsh/ws-hooks.log` (путь можно переопределить через `WS_HOOK_LOG=<путь>` или выключить через `WS_HOOK_LOG=off`).
 > - **Ручное подключение навыков (если ставите без бандл-патча `cordis.patch.yml`):** на macOS/Linux — `ln -s`, на Windows в **`cmd.exe`** — junction без прав администратора (повторите для нужных папок `ws-*` из раздела 5): `mklink /J "%USERPROFILE%\.dsh\skills\ws-storage-lint" "<путь-к-плагину>\skills\ws-storage-lint"`.
 > - **Субагенты `ws-*`:** в `dsh` субагенты создаются динамически — копируйте системный промпт из `agents/ws-reviewer.md`, `agents/ws-blind-reader.md` или `agents/ws-extractor.md` (лежат в папке установленного пакета/клона) при вызове `subagent`.
 

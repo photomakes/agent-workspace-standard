@@ -1,14 +1,11 @@
 # DeepSeek Harness (dsh) bundle patch:
-# 1. ws-hooks  — mounts @deepseek-ai/dsh-hooks-claude-code on hooks/dsh-hooks.json
-#                with pluginRoot resolved relative to the installed bundle package.
+# 1. ws-hooks  — mounts this package's native zero-dependency Cordis plugin (dsh-plugin.mjs)
+#                directly on `tools/pre-execute` (no external hook bridge required).
 # 2. ws-skills — registers the plugin's skills/ws-* directory via an isolated
 #                @deepseek-ai/dsh-skill-filesystem provider (does not touch default roots).
 - insert:
     - id: ws-hooks
-      name: '@deepseek-ai/dsh-hooks-claude-code'
-      config:
-        configPath: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-workspace-standard/package.json')), 'hooks', 'dsh-hooks.json')
-        pluginRoot: !!js process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('agent-workspace-standard/package.json'))
+      name: 'agent-workspace-standard'
     - id: ws-skills
       name: '@deepseek-ai/dsh-skill-filesystem'
       config:

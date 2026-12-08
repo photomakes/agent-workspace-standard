@@ -103,10 +103,10 @@ alwaysApply: false
 ```
 
 ### Подключение для DeepSeek Harness (`dsh`)
-В `dsh` сравнение матчеров регистрозависимое, а имена инструментов — в нижнем регистре (`bash`, `pwsh`, `read`, `subagent`). Чтобы примеры не расходились с рабочими файлами, используйте напрямую канонические файлы плагина:
-- Конфиг хуков: [hooks/dsh-hooks.json](../hooks/dsh-hooks.json) (генерируется из [scripts/hooks/hooks-manifest.json](../scripts/hooks/hooks-manifest.json)).
-- Патч бандла (`ws-hooks` с `pluginRoot` + `ws-skills`): [cordis.patch.yml](../cordis.patch.yml).
-- Установка, зависимости и проверка `doctor.py`: [PLUGIN.md](../PLUGIN.md).
+В `dsh` плагин подключается без внешних мостов и зависимостей через собственный Cordis-плагин на событии `tools/pre-execute`:
+- Встроенный плагин перехвата: [dsh-plugin.mjs](../dsh-plugin.mjs) (читает правила из [scripts/hooks/hooks-manifest.json](../scripts/hooks/hooks-manifest.json), имена инструментов в нижнем регистре: `bash`, `pwsh`, `read`, `subagent`).
+- Патч бандла (`ws-hooks` + `ws-skills`): [cordis.patch.yml](../cordis.patch.yml).
+- Установка, перезапуск `dsh`, живой журнал `ws-hooks.log` и проверка `doctor.py`: [PLUGIN.md](../PLUGIN.md).
 
 > **Примечание для DeepSeek Harness (`dsh`):** протокол `dsh-hook-protocol` исполняет только `type: "command"`-хуки (обработчики `http` / `prompt` пропускаются). Все хуки в `scripts/hooks/` являются `command`-скриптами на стандартной библиотеке Python 3.10+ без внешних зависимостей, а лаунчер `scripts/hooks/run-hook.mjs` автоматически обходит заглушку `python3.exe` Microsoft Store на Windows.
 

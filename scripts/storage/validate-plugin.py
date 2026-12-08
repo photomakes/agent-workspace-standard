@@ -261,7 +261,19 @@ def validate_plugin(root: Path) -> list[str]:
                             pname = _strip_yaml_scalar(m_name.group(1))
                             if pname:
                                 patch_pkg_names.append(pname)
-                    if not cfg_val:
+                    pkg_name = str(pkg.get("name") or "").strip()
+                    uses_native_plugin = bool(pkg_name and pkg_name in patch_pkg_names)
+                    if uses_native_plugin:
+                        main_rel = pkg.get("main")
+                        if not isinstance(main_rel, str) or not main_rel.strip():
+                            errors.append(f"package.json: {patch_rel} ссылается на '{pkg_name}', но отсутствует поле 'main'")
+                        else:
+                            main_target = (root / main_rel).resolve()
+                            if not main_target.is_file():
+                                errors.append(f"package.json: файл 'main' не найден: {main_rel}")
+                            else:
+                                _check_no_bom(main_target, root, errors)
+                    elif not cfg_val:
                         errors.append(f"{patch_rel}: не найден configPath для моста хуков")
                     else:
                         cfg_target = (patch_path.parent / cfg_val).resolve()

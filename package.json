@@ -11,11 +11,13 @@
   "engines": {
     "node": ">=20.16.0"
   },
-  "dependencies": {
-    "@deepseek-ai/dsh-hook-protocol": ">=0.2.2-rc.5 <1.0.0",
-    "@deepseek-ai/dsh-hooks-claude-code": ">=0.2.2-rc.5 <1.0.0"
+  "main": "./dsh-plugin.mjs",
+  "exports": {
+    ".": "./dsh-plugin.mjs",
+    "./package.json": "./package.json"
   },
   "files": [
+    "dsh-plugin.mjs",
     "cordis.patch.yml",
     "hooks/",
     "skills/",

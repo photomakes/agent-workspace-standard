@@ -17,7 +17,8 @@
 - `wiki-toc.py`: добавлен вывод сводки `(N разд., M стр.)` при обновлении проектного `_wiki/index.md` и предупреждение `⏳` о дублях ручных ссылок вне `<!-- toc:start/end -->`.
 - `validate-plugin.py`: добавлена проверка отсутствия UTF-8 BOM (`\xef\xbb\xbf`) во всех JSON/YAML конфигах плагина (защита от тихого отказа мостов на Windows).
 
-### Хуки (`scripts/hooks/`)
+### Хуки (`scripts/hooks/` и `dsh-plugin.mjs`)
+- Добавлен встроенный Cordis-плагин `dsh-plugin.mjs` (с тестом `scripts/hooks/dsh_plugin.test.py`, 6 кейсов): подписывается напрямую на `tools/pre-execute` в DeepSeek Harness, обходя нерабочий на Windows экспериментальный `@deepseek-ai/dsh-hooks-claude-code`, и убирает внешние npm-зависимости из `package.json`.
 - `run-hook.mjs`: добавлен автопоиск встроенного Python из рантайма `dsh` (`<DSH_HOME>/dsh-runtimes/*/dependencies/python/python.exe`) и лёгкий живой журнал срабатываний (`~/.dsh/ws-hooks.log` или `WS_HOOK_LOG=<путь>` с автообрезкой > 256 КБ).
 - `run_hook_launcher.test.py`: позитивные кейсы изолированы от `PATH` машины через `WS_PYTHON=sys.executable` + добавлена проверка живого журнала `WS_HOOK_LOG` (6 кейсов).
 

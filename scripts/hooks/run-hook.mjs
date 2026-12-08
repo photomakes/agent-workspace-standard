@@ -21,7 +21,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROBE_CODE = 'import sys; print(sys.executable); raise SystemExit(0 if sys.version_info >= (3, 10) else 1)';
 const MAX_LOG_BYTES = 256 * 1024;
 
-function getDshHome() {
+export function getDshHome() {
   const envHome = process.env.DSH_HOME && process.env.DSH_HOME.trim();
   if (envHome) return envHome;
   try {
@@ -31,7 +31,7 @@ function getDshHome() {
   }
 }
 
-function findDshBundledPythons() {
+export function findDshBundledPythons() {
   const found = [];
   const dshHome = getDshHome();
   if (!dshHome) return found;
@@ -39,10 +39,9 @@ function findDshBundledPythons() {
   try {
     if (!fs.existsSync(runtimesDir)) return found;
     const entries = fs.readdirSync(runtimesDir, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
+      .filter((d) => d.isDirectory() || d.isSymbolicLink())
       .map((d) => d.name)
-      .sort()
-      .reverse();
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
     for (const ver of entries) {
       const pyCandidates = process.platform === 'win32'
         ? [path.join(runtimesDir, ver, 'dependencies', 'python', 'python.exe')]
@@ -81,11 +80,12 @@ function buildCandidates() {
   return candidates;
 }
 
-function findPython3() {
+export function findPython3() {
   for (const [bin, prefixArgs] of buildCandidates()) {
     const res = spawnSync(bin, [...prefixArgs, '-c', PROBE_CODE], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
       windowsHide: true,
     });
     if (!res.error && res.status === 0) {
@@ -96,7 +96,7 @@ function findPython3() {
   return null;
 }
 
-function resolveLogPath() {
+export function resolveLogPath() {
   const envLog = process.env.WS_HOOK_LOG;
   if (envLog !== undefined) {
     const trimmed = envLog.trim();
@@ -104,6 +104,7 @@ function resolveLogPath() {
     return trimmed;
   }
   const dshHome = getDshHome();
+  if (!dshHome) return null;
   try {
     if (fs.existsSync(dshHome) && fs.statSync(dshHome).isDirectory()) {
       return path.join(dshHome, 'ws-hooks.log');
@@ -114,7 +115,7 @@ function resolveLogPath() {
   return null;
 }
 
-function appendHookLog(scriptName, exitCode) {
+export function appendHookLog(scriptName, exitCode, extra = '') {
   const logPath = resolveLogPath();
   if (!logPath) return;
   try {
@@ -124,10 +125,24 @@ function appendHookLog(scriptName, exitCode) {
       const nl = tail.indexOf('\n');
       fs.writeFileSync(logPath, nl >= 0 ? tail.slice(nl + 1) : tail, 'utf8');
     }
-    const line = `${new Date().toISOString()} | ${scriptName} | exit=${exitCode}\n`;
+    const suffix = extra ? ` | ${extra}` : '';
+    const line = `${new Date().toISOString()} | ${scriptName} | exit=${exitCode}${suffix}\n`;
     fs.appendFileSync(logPath, line, 'utf8');
   } catch {
     // Logging must never break hook execution
+  }
+}
+
+function isDirectRun() {
+  if (!process.argv[1]) return false;
+  try {
+    const selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
+    const entryPath = fs.realpathSync(process.argv[1]);
+    return process.platform === 'win32'
+      ? selfPath.toLowerCase() === entryPath.toLowerCase()
+      : selfPath === entryPath;
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
   }
 }
 
@@ -180,4 +195,6 @@ function main() {
   process.exit(code);
 }
 
-main();
+if (isDirectRun()) {
+  main();
+}
