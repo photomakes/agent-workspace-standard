@@ -6,7 +6,7 @@ Usage:
   python3 wiki-toc.py --wiki /path/to/_llm-wiki [--write]
   python3 wiki-toc.py --project /path/to/project [--write]
 """
-# sync-version: 3
+# sync-version: 4
 from __future__ import annotations
 
 import argparse
@@ -516,6 +516,28 @@ def build_project_toc(wiki_dir: Path) -> str:
     return "\n".join(out).rstrip()
 
 
+def _count_toc_stats(toc_md: str) -> tuple[int, int]:
+    sections = sum(1 for ln in toc_md.splitlines() if ln.startswith("## "))
+    pages = sum(1 for ln in toc_md.splitlines() if ln.startswith("- ["))
+    return sections, pages
+
+
+def _find_manual_duplicate_links(idx_text: str, toc_md: str) -> list[str]:
+    if TOC_START not in idx_text or TOC_END not in idx_text:
+        return []
+    before, rest = idx_text.split(TOC_START, 1)
+    _, after = rest.split(TOC_END, 1)
+    outside = before + "\n" + after
+    toc_targets = set(re.findall(r"\[[^\]]+\]\(([^)\s]+)\)", toc_md))
+    outside_md = set(re.findall(r"\[[^\]]+\]\(([^)\s]+)\)", outside))
+    outside_wiki = {f"{m.strip()}.md" if not m.strip().lower().endswith(".md") else m.strip() for m in WIKILINK_RE.findall(outside)}
+    dups: list[str] = []
+    for t in sorted(toc_targets):
+        if t in outside_md or t in outside_wiki or Path(t).name in outside_wiki:
+            dups.append(t)
+    return dups
+
+
 def check_project_wiki(project_dir: Path, write: bool = False) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warns: list[str] = []
@@ -525,9 +547,20 @@ def check_project_wiki(project_dir: Path, write: bool = False) -> tuple[list[str
         return [f"⚠ не найден {idx}"], []
     txt = idx.read_text(encoding="utf-8", errors="replace")
     if TOC_START in txt and TOC_END in txt:
-        changed = update_toc_block(idx, build_project_toc(wiki_dir), write=write)
+        toc_md = build_project_toc(wiki_dir)
+        changed = update_toc_block(idx, toc_md, write=write)
+        sections, pages = _count_toc_stats(toc_md)
         if changed and not write:
-            warns.append(f"⏳ {project_dir.name}/_wiki/index.md: оглавление устарело (запустите с --write)")
+            warns.append(f"⏳ {project_dir.name}/_wiki/index.md: оглавление устарело ({sections} разд., {pages} стр. — запустите с --write)")
+        elif write:
+            status = "обновлено" if changed else "актуально"
+            print(f"[wiki-toc] {project_dir.name}/_wiki/index.md: {status} ({sections} разд., {pages} стр.)")
+        dups = _find_manual_duplicate_links(txt, toc_md)
+        if dups:
+            sample = ", ".join(dups[:5]) + (" …" if len(dups) > 5 else "")
+            warns.append(
+                f"⏳ {project_dir.name}/_wiki/index.md: дубли ссылок вне toc-блока ({len(dups)} шт.: {sample}) — уберите ручной список, чтобы избежать визуального дубля"
+            )
     return errors, warns
 
 
@@ -573,6 +606,15 @@ def selftest() -> int:
         check_project_wiki(proj, write=True)
         p_idx = (proj / "_wiki" / "index.md").read_text(encoding="utf-8")
         assert "decisions/design/colors.md" in p_idx and "Решения / design" in p_idx, p_idx
+
+        # Duplicate manual link outside toc markers must trigger warning
+        (proj / "_wiki" / "index.md").write_text(
+            p_idx + "\n## Ручной дубль\n- [Цвета](decisions/design/colors.md)\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        _, pw_dup = check_project_wiki(proj, write=False)
+        assert any("дубли ссылок вне toc-блока" in w for w in pw_dup), pw_dup
 
         # Skills description budget & candidates auto-index checks
         (root / "skills" / "demo-skill").mkdir(parents=True)
