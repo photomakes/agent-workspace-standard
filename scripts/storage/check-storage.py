@@ -6,7 +6,7 @@ Usage:
   python3 check-storage.py --project /path/to/project
   python3 check-storage.py --root /path/to/workspace [--global-agents /path/to/AGENTS.md]
 """
-# sync-version: 3
+# sync-version: 4
 from __future__ import annotations
 
 import argparse

@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -387,6 +388,25 @@ def validate_plugin(root: Path) -> list[str]:
             f"Набор скриптов в hooks.json и hooks/dsh-hooks.json расходится: "
             f"только в AG={sorted(ag_scripts - dsh_scripts)}, только в DSH={sorted(dsh_scripts - ag_scripts)}"
         )
+
+    # 2b. Verify generated hook configs match scripts/hooks/hooks-manifest.json (single source of truth)
+    manifest_path = root / "scripts" / "hooks" / "hooks-manifest.json"
+    sync_path = root / "scripts" / "hooks" / "sync-hooks.py"
+    if manifest_path.is_file() and sync_path.is_file():
+        manifest_data = load_json(manifest_path, errors)
+        if manifest_data is not None:
+            spec_mod = importlib.util.spec_from_file_location("_ws_sync_hooks", sync_path)
+            if spec_mod and spec_mod.loader:
+                sync_mod = importlib.util.module_from_spec(spec_mod)
+                spec_mod.loader.exec_module(sync_mod)
+                rendered = sync_mod.render_all(manifest_data)
+                for rel_cfg, expected_text in rendered.items():
+                    actual_path = root / rel_cfg
+                    actual_text = _read_utf8(actual_path, errors) if actual_path.is_file() else None
+                    if actual_text != expected_text:
+                        errors.append(
+                            f"{rel_cfg}: рассинхрон с scripts/hooks/hooks-manifest.json (запустите sync-hooks.py --write)"
+                        )
 
     # 3. Skills, agents, ownership boundary, no legacy duplicates
     if (root / "rules" / "AGENTS.md").exists():

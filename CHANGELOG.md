@@ -32,7 +32,8 @@
 ### Стандарт и документация (`standard/`, `adapters/`, `templates/`)
 - `package.json`: добавлены `dependencies` на `@deepseek-ai/dsh-hooks-claude-code` и `@deepseek-ai/dsh-hook-protocol` (`>=0.2.2-rc.5 <1.0.0`).
 - `cordis.patch.yml`: пути `configPath`, `pluginRoot` и `customSkillDirs` переведены на безопасный `createRequire(baseUrl).resolve('agent-workspace-standard/package.json')` — `${CLAUDE_PLUGIN_ROOT}` теперь подставляется автоматически.
-- `PLUGIN.md`, `README.md`, `scripts/README.md`: добавлена честная матрица поддержки по 3 харнессам, инструкция `mklink /J` для Windows, примечание по предрелизным версиям `dsh` и проверка через `doctor.py`.
+- `PLUGIN.md`, `README.md`, `scripts/README.md`, `adapters/harnesses-and-os.md`: добавлена честная матрица поддержки по 3 харнессам, убраны дубли примеров `dsh` (ссылки на канонические JSON/YAML), добавлена инструкция `mklink /J` для Windows, примечание по предрелизным версиям `dsh` и проверка через `doctor.py`.
+- Добавлен GitHub Actions CI (`.github/workflows/ci.yml`) на `ubuntu-latest` и `windows-latest`: автоматически гоняет `validate-plugin.py` (включая сверку с `hooks-manifest.json`), тесты хуков, `doctor.py` и все `--selftest` скриптов хранилища.
 
 ---
 

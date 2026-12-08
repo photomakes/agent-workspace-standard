@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Plugin manifest & drift validation
+        run: |
+          python scripts/hooks/sync-hooks.py --selftest
+          python scripts/hooks/sync-hooks.py --check
+          python scripts/storage/validate-plugin.py --selftest
+          python scripts/storage/validate-plugin.py
+
+      - name: Hook unit tests & live doctor smoke-check
+        run: |
+          python scripts/hooks/run_all_tests.py
+          python scripts/hooks/doctor.py --selftest
+          python scripts/hooks/doctor.py
+
+      - name: Storage script selftests
+        run: |
+          python scripts/storage/check-storage.py --selftest
+          python scripts/storage/wiki-toc.py --selftest
+          python scripts/storage/init-project.py --selftest
+          python scripts/storage/threads-tool.py --selftest
+          python scripts/storage/move-history.py --selftest
+          python scripts/storage/find-promoted-duplicates.py --selftest

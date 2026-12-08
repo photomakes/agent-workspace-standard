@@ -8,6 +8,8 @@
 
 ## 1. Матрица поддержки и установка в 3 харнессах
 
+> **Требования:** для скриптов и хуков нужен **Python 3.10+**; для лаунчера хуков в Claude Code и `dsh` — **Node.js 20.16+** (как правило, уже установлен вместе с харнессом).
+
 | Харнесс | Навыки (`ws-*`, 6 шт.) | Субагенты (`ws-*`, 3 шт.) | Хуки-сторожа (6 шт.) |
 |---|---|---|---|
 | **Antigravity** | ✅ Из коробки (`skills/`) | ✅ Из коробки (`agents/`) | ✅ Из коробки (`hooks.json`) |
@@ -28,11 +30,13 @@ git clone https://github.com/photomakes/agent-workspace-standard.git ~/.gemini/c
 ### Claude Code
 Манифест: `.claude-plugin/plugin.json` и `hooks/hooks.json`.
 
-```bash
-# Установка напрямую из GitHub-репозитория
+Внутри сессии Claude Code (установка напрямую из GitHub):
+```text
 /plugin install https://github.com/photomakes/agent-workspace-standard
+```
 
-# Локальная проверка и отладка
+Для локальной проверки и отладки (в терминале из локального клона репозитория):
+```bash
 claude plugin validate .
 claude --plugin-dir /path/to/agent-workspace-standard
 ```
@@ -41,18 +45,20 @@ claude --plugin-dir /path/to/agent-workspace-standard
 Манифест: `package.json` (`dsh.bundle.patch` + зависимости `@deepseek-ai/dsh-hooks-claude-code` и `@deepseek-ai/dsh-hook-protocol`) и `cordis.patch.yml` (монтирует `ws-hooks` на `hooks/dsh-hooks.json` с автоподстановкой `pluginRoot` и `ws-skills` на `skills/` через изолированный провайдер `@deepseek-ai/dsh-skill-filesystem`).
 
 ```bash
+# Узнать имя профиля (если нужно) и установить плагин
 dsh plugin --profile <name> add "github:photomakes/agent-workspace-standard"
 ```
 
-После установки проверьте живую работу хуков и интерпретатора Python на вашей машине (включая десктопный Electron-профиль, где `dsh --dump-config` недоступен):
+После установки проверьте живую работу хуков и интерпретатора Python на вашей машине — выполните из папки установленного пакета (`<папка-профиля>/node_modules/agent-workspace-standard/` или вашего локального клона; работает и в десктопном Electron-профиле, где `dsh --dump-config` недоступен):
 ```bash
+# На Windows используйте python (или py -3), на macOS/Linux — python3
 python scripts/hooks/doctor.py
 ```
 
 > **Примечания для `dsh`:**
-> - **Предрелизные версии `dsh` (например `0.2.2-rc.5`):** если ваш рантайм требует строгого совпадения peer-версий с мостом, доустановите точные версии рантайма: `dsh plugin --profile <name> add "@deepseek-ai/dsh-hooks-claude-code@<версия>" "@deepseek-ai/dsh-hook-protocol@<версия>"`.
-> - **Ручное подключение навыков (если не используете `cordis.patch.yml`):** на macOS/Linux — `ln -s`, на Windows — junction без прав администратора: `mklink /J "%USERPROFILE%\.dsh\skills\ws-storage-lint" "<путь-к-плагину>\skills\ws-storage-lint"`.
-> - **Субагенты `ws-*`:** в `dsh` субагенты создаются динамически — копируйте системный промпт из `agents/ws-reviewer.md`, `agents/ws-blind-reader.md` или `agents/ws-extractor.md` при вызове `subagent`.
+> - **Предрелизные версии `dsh` (например `0.2.2-rc.5`):** если при установке в логе появится ошибка несовпадения peer-версий, посмотрите версию рантайма командой `dsh --version` и доустановите пакеты этой же версии: `dsh plugin --profile <name> add "@deepseek-ai/dsh-hooks-claude-code@<версия>" "@deepseek-ai/dsh-hook-protocol@<версия>"`.
+> - **Ручное подключение навыков (если ставите без бандл-патча `cordis.patch.yml`):** на macOS/Linux — `ln -s`, на Windows в **`cmd.exe`** — junction без прав администратора (повторите для нужных папок `ws-*` из раздела 4): `mklink /J "%USERPROFILE%\.dsh\skills\ws-storage-lint" "<путь-к-плагину>\skills\ws-storage-lint"`.
+> - **Субагенты `ws-*`:** в `dsh` субагенты создаются динамически — копируйте системный промпт из `agents/ws-reviewer.md`, `agents/ws-blind-reader.md` или `agents/ws-extractor.md` (лежат в папке установленного пакета/клона) при вызове `subagent`.
 
 ---
 
@@ -126,7 +132,7 @@ python scripts/hooks/doctor.py
 
 ## 6. Проверка целостности (для пользователей и мейнтейнеров)
 
-Проверить живую работу хуков и интерпретатора на своей машине (`ws-doctor`):
+Проверить живую работу хуков и интерпретатора на своей машине (`ws-doctor`, запускать из корня пакета/клона; на Windows используйте `python` или `py -3`):
 ```bash
 python3 scripts/hooks/doctor.py
 ```

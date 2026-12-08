@@ -13,9 +13,9 @@
 | **Правила проекта** | `AGENTS.md` (нативно) | `CLAUDE.md` с одной строкой `@AGENTS.md` (тонкий адаптер) | `AGENTS.md` или `.cursor/rules/project.mdc` с указателем на `AGENTS.md` | `AGENTS.md` (нативно) | `AGENTS.md` (нативно; при необходимости `CLAUDE.md` → `AGENTS.md`) |
 | **Глобальные правила** | `~/.gemini/config/AGENTS.md` | `~/.claude/CLAUDE.md` (указатель или копия канона) | User Rules в настройках (указатель на глобальный канон) | `~/.codex/AGENTS.md` | Глобальный профиль `dsh` / `AGENTS.md` |
 | **Правила подпапок** | Канон `<папка>/AGENTS.md` + адаптер `.agents/rules/<тема>.md` (`trigger: glob`) | `<папка>/CLAUDE.md` с `@AGENTS.md` или `.claude/rules/*.md` (`paths:`) | `.cursor/rules/<тема>.mdc` (`globs:`) со ссылкой на `<папка>/AGENTS.md` | `<папка>/AGENTS.md` (нативно по иерархии) | `<папка>/AGENTS.md` (нативно по иерархии) |
-| **Навыки (`SKILL.md`)** | Автоиндексация через `~/.gemini/config/skills.json` (можно указать внешнюю папку `_llm-wiki/skills/` и `exclude`) | `.claude/skills/<name>/SKILL.md` или `~/.claude/skills/` (симлинк на `_llm-wiki/skills/<name>`) | `.cursor/rules/` или ссылка в `AGENTS.md` на `_llm-wiki/skills/` | `.agents/skills/` или `~/.codex/skills/` (симлинк на `_llm-wiki/skills/`) | Плагины / навыки через конфигурацию `dsh` или ссылка из `AGENTS.md` |
-| **Хуки-сторожа** | `~/.gemini/config/hooks.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `PreInvocation`); JSON `{"decision": "deny"\|"force_ask"}` | `~/.claude/settings.json` или `.claude/settings.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `UserPromptSubmit`); блокировка `exit 2` + `stderr` | Ограниченно / через pre-commit и задачи IDE | `.codex/hooks.json` (`command`-хуки) | `dsh-hook-protocol` через мосты `@deepseek-ai/dsh-hooks-claude-code` или `@deepseek-ai/dsh-hooks-codex` (только `type: "command"`, блокировка `exit 2` + `stderr`) |
-| **Чистые субагенты (ревью, слепое чтение)** | `~/.gemini/config/agents/*.md` с `inheritCustomizations: false`, `inheritMcp: false`, read-only `tools` | `.claude/agents/*.md` (или `~/.claude/agents/*.md`) с ограниченным списком `tools` | Отдельный чат / агент с режимом Ask без лишнего контекста | Отдельная сессия / subagent с read-only песочницей | Модульный субагент в `dsh` (изолированный профиль без права записи) |
+| **Навыки (`SKILL.md`)** | Автоиндексация через `~/.gemini/config/skills.json` (можно указать внешнюю папку `_llm-wiki/skills/` и `exclude`) | `.claude/skills/<name>/SKILL.md` или `~/.claude/skills/` (симлинк на `_llm-wiki/skills/<name>`) | `.cursor/rules/` или ссылка в `AGENTS.md` на `_llm-wiki/skills/` | `.agents/skills/` или `~/.codex/skills/` (симлинк на `_llm-wiki/skills/`) | Плагин через `@deepseek-ai/dsh-skill-filesystem` (`customSkillDirs` в [cordis.patch.yml](../cordis.patch.yml)) или `~/.dsh/skills/` (симлинк / `mklink /J`) |
+| **Хуки-сторожа** | `~/.gemini/config/hooks.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `PreInvocation`); JSON `{"decision": "deny"\|"force_ask"}` | `~/.claude/settings.json` или `.claude/settings.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `UserPromptSubmit`); блокировка `exit 2` + `stderr` | Ограниченно / через pre-commit и задачи IDE | `.codex/hooks.json` (`command`-хуки) | `dsh-hook-protocol` через `@deepseek-ai/dsh-hooks-claude-code` на [hooks/dsh-hooks.json](../hooks/dsh-hooks.json) (нижний регистр инструментов `bash\|pwsh\|read\|subagent`, блокировка `exit 2` + `stderr`) |
+| **Чистые субагенты (ревью, слепое чтение)** | `~/.gemini/config/agents/*.md` с `inheritCustomizations: false`, `inheritMcp: false`, read-only `tools` | `.claude/agents/*.md` (или `~/.claude/agents/*.md`) с ограниченным списком `tools` | Отдельный чат / агент с режимом Ask без лишнего контекста | Отдельная сессия / subagent с read-only песочницей | Файлового реестра профилей нет — передавайте текст из `agents/ws-*.md` в промпт при вызове `subagent` (см. [PLUGIN.md](../PLUGIN.md)) |
 
 ---
 
@@ -81,8 +81,8 @@ alwaysApply: false
 }
 ```
 
-### Пример для Claude Code (`.claude/settings.json`) и DeepSeek Harness (`dsh`, `.claude/hooks.json` через `@deepseek-ai/dsh-hooks-claude-code`)
-*(Протокол `exitcode` определяется автоматически по формату входного JSON — переменную `HOOK_PROTOCOL` задавать не нужно.)*
+### Пример для Claude Code (`.claude/settings.json`)
+*(Протокол `exitcode` определяется автоматически по формату входного JSON — переменную `HOOK_PROTOCOL` задавать не нужно. Полный рабочий конфиг плагина — в [hooks/hooks.json](../hooks/hooks.json).)*
 ```json
 {
   "hooks": {
@@ -92,7 +92,8 @@ alwaysApply: false
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /path/to/agent-workspace-standard/scripts/hooks/secret_guard.py"
+            "command": "node /path/to/agent-workspace-standard/scripts/hooks/run-hook.mjs secret_guard.py",
+            "timeout": 15
           }
         ]
       }
@@ -101,7 +102,13 @@ alwaysApply: false
 }
 ```
 
-> **Примечание для DeepSeek Harness (`dsh`):** протокол `dsh-hook-protocol` исполняет только `type: "command"`-хуки (обработчики `http` / `prompt` пропускаются). Все хуки в `scripts/hooks/` являются именно `command`-скриптами на стандартной библиотеке Python 3 без внешних зависимостей.
+### Подключение для DeepSeek Harness (`dsh`)
+В `dsh` сравнение матчеров регистрозависимое, а имена инструментов — в нижнем регистре (`bash`, `pwsh`, `read`, `subagent`). Чтобы примеры не расходились с рабочими файлами, используйте напрямую канонические файлы плагина:
+- Конфиг хуков: [hooks/dsh-hooks.json](../hooks/dsh-hooks.json) (генерируется из [scripts/hooks/hooks-manifest.json](../scripts/hooks/hooks-manifest.json)).
+- Патч бандла (`ws-hooks` с `pluginRoot` + `ws-skills`): [cordis.patch.yml](../cordis.patch.yml).
+- Установка, зависимости и проверка `doctor.py`: [PLUGIN.md](../PLUGIN.md).
+
+> **Примечание для DeepSeek Harness (`dsh`):** протокол `dsh-hook-protocol` исполняет только `type: "command"`-хуки (обработчики `http` / `prompt` пропускаются). Все хуки в `scripts/hooks/` являются `command`-скриптами на стандартной библиотеке Python 3.10+ без внешних зависимостей, а лаунчер `scripts/hooks/run-hook.mjs` автоматически обходит заглушку `python3.exe` Microsoft Store на Windows.
 
 ---
 
