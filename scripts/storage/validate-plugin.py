@@ -61,10 +61,22 @@ def _read_utf8(path: Path, errors: list[str]) -> str | None:
         return None
 
 
-def load_json(path: Path, errors: list[str]) -> dict[str, Any] | None:
+def _check_no_bom(path: Path, root: Path, errors: list[str]) -> None:
+    try:
+        head = path.read_bytes()[:3]
+    except OSError:
+        return
+    if head == b"\xef\xbb\xbf":
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()
+        errors.append(f"{rel}: обнаружен UTF-8 BOM — сохраните файл без BOM (мосты JSON/YAML могут молча отказать)")
+
+
+def load_json(path: Path, errors: list[str], root: Path | None = None) -> dict[str, Any] | None:
     if not path.is_file():
         errors.append(f"Отсутствует файл: {path.as_posix()}")
         return None
+    if root is not None:
+        _check_no_bom(path, root, errors)
     raw = _read_utf8(path, errors)
     if raw is None:
         return None
@@ -186,9 +198,9 @@ def validate_plugin(root: Path) -> list[str]:
     errors: list[str] = []
 
     # 1. Three manifests
-    ag = load_json(root / "plugin.json", errors)
-    cc = load_json(root / ".claude-plugin" / "plugin.json", errors)
-    pkg = load_json(root / "package.json", errors)
+    ag = load_json(root / "plugin.json", errors, root)
+    cc = load_json(root / ".claude-plugin" / "plugin.json", errors, root)
+    pkg = load_json(root / "package.json", errors, root)
 
     names: set[str] = set()
     versions: set[str] = set()
@@ -232,6 +244,7 @@ def validate_plugin(root: Path) -> list[str]:
             if not patch_path.is_file():
                 errors.append(f"package.json: файл dsh.bundle.patch не найден: {patch_rel}")
             else:
+                _check_no_bom(patch_path, root, errors)
                 patch_text = _read_utf8(patch_path, errors)
                 if patch_text is not None:
                     cfg_val: str | None = None
@@ -279,8 +292,8 @@ def validate_plugin(root: Path) -> list[str]:
             errors.append(f"В CHANGELOG.md нет записи для текущей версии '## [{v}]'")
 
     # 2. Hooks (Antigravity root hooks.json vs Claude Code/dsh hooks/hooks.json)
-    ag_hooks = load_json(root / "hooks.json", errors)
-    cc_hooks = load_json(root / "hooks" / "hooks.json", errors)
+    ag_hooks = load_json(root / "hooks.json", errors, root)
+    cc_hooks = load_json(root / "hooks" / "hooks.json", errors, root)
 
     ag_scripts: set[str] = set()
     if ag_hooks is not None:
@@ -343,7 +356,7 @@ def validate_plugin(root: Path) -> list[str]:
                         )
 
     dsh_hooks_path = root / "hooks" / "dsh-hooks.json"
-    dsh_hooks = load_json(dsh_hooks_path, errors) if dsh_hooks_path.is_file() else None
+    dsh_hooks = load_json(dsh_hooks_path, errors, root) if dsh_hooks_path.is_file() else None
     dsh_scripts: set[str] = set()
     if dsh_hooks is not None:
         dsh_map = dsh_hooks.get("hooks")
@@ -654,7 +667,15 @@ def selftest() -> int:
         assert any("@deepseek-ai/dsh-hook-protocol" in e for e in errs), errs
         assert any("неверного регистра инструменты DSH" in e for e in errs), errs
 
-    print("validate-plugin.py --selftest: PASS (valid + 4 multi-fault negative suites verified)")
+        # Case 6: UTF-8 BOM in hooks/dsh-hooks.json must be caught
+        bad_bom = base / "bad_bom"
+        _make_valid_sandbox(bad_bom)
+        bom_file = bad_bom / "hooks" / "dsh-hooks.json"
+        bom_file.write_bytes(b"\xef\xbb\xbf" + bom_file.read_bytes())
+        errs = validate_plugin(bad_bom)
+        assert any("UTF-8 BOM" in e for e in errs), errs
+
+    print("validate-plugin.py --selftest: PASS (valid + 5 multi-fault negative suites verified)")
     return 0
 
 

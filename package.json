@@ -1,6 +1,6 @@
 {
   "name": "agent-workspace-standard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Vendor-neutral standard for AI agent workspaces (skills, read-only subagents, Python safety hooks, and storage checks).",
   "license": "MIT",
   "homepage": "https://github.com/photomakes/agent-workspace-standard",
